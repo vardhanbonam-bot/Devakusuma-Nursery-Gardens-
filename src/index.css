@@ -1,20 +1,61 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600&family=JetBrains+Mono:wght@400;500;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600&family=JetBrains+Mono:wght@400;500;700&display=swap');
 @import "tailwindcss";
 
 @theme {
   --font-serif: "Playfair Display", "Times New Roman", Georgia, serif;
-  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "SF Mono", monospace;
   
-  --color-editorial-bg: #F5F5F0;
-  --color-editorial-text: #2D3325;
-  --color-editorial-primary: #5A5A40;
-  --color-editorial-accent: #A3B18A;
-  --color-editorial-accent-light: #B7C4A3;
-  --color-editorial-dark: #3D2B1F;
+  --color-editorial-bg: #FAF9F6;
+  --color-editorial-text: #09090B;
+  --color-editorial-primary: #10B981;
+  --color-editorial-accent: #6366F1;
+  --color-editorial-accent-light: #F43F5E;
+  --color-editorial-dark: #18181B;
 }
 
 body {
   background-color: var(--color-editorial-bg);
   color: var(--color-editorial-text);
+  background-image: radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.08) 0px, transparent 50%),
+                    radial-gradient(at 100% 0%, rgba(16, 185, 129, 0.08) 0px, transparent 50%),
+                    radial-gradient(at 50% 100%, rgba(244, 63, 94, 0.05) 0px, transparent 50%);
+  background-attachment: fixed;
 }
+
+/* Custom interactive glowing button class */
+.cyber-btn-primary {
+  @apply relative overflow-hidden bg-gradient-to-r from-emerald-500 to-indigo-600 text-white font-semibold rounded-2xl shadow-lg shadow-emerald-500/10 hover:shadow-emerald-500/25 active:scale-95 transition-all duration-200 cursor-pointer;
+}
+
+.cyber-btn-secondary {
+  @apply relative bg-white hover:bg-stone-50 text-stone-800 font-semibold rounded-2xl border border-stone-200/80 shadow-xs hover:border-stone-300 active:scale-95 transition-all duration-200 cursor-pointer;
+}
+
+.cyber-badge {
+  @apply inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider;
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-10px) rotate(2deg); }
+}
+
+@keyframes blob {
+  0%, 100% { transform: translate(0px, 0px) scale(1); }
+  33% { transform: translate(30px, -50px) scale(1.1); }
+  66% { transform: translate(-20px, 20px) scale(0.95); }
+}
+
+.animate-float {
+  animation: float 6s ease-in-out infinite;
+}
+
+.animate-blob-1 {
+  animation: blob 15s infinite alternate ease-in-out;
+}
+
+.animate-blob-2 {
+  animation: blob 18s infinite alternate-reverse ease-in-out;
+}
+

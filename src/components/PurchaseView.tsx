@@ -9,15 +9,35 @@ interface PurchaseViewProps {
   onDeletePurchase?: (purchaseId: string) => void;
   onUpdatePurchase?: (purchase: PurchaseRecord) => void;
   isReadOnly?: boolean;
+  prefilledPurchase?: { plantName: string; plantSize: string } | null;
+  onClearPrefilled?: () => void;
 }
 
-export default function PurchaseView({ inventory, purchases, onAddPurchase, isReadOnly = false }: PurchaseViewProps) {
+export default function PurchaseView({ 
+  inventory, 
+  purchases, 
+  onAddPurchase, 
+  isReadOnly = false,
+  prefilledPurchase = null,
+  onClearPrefilled
+}: PurchaseViewProps) {
   const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().split("T")[0]);
   const [supplierName, setSupplierName] = useState("");
   const [plantName, setPlantName] = useState("");
   const [plantSize, setPlantSize] = useState("");
   const [quantityPurchased, setQuantityPurchased] = useState("");
   const [costPerUnit, setCostPerUnit] = useState("");
+
+  // Listen for automatic prefilled values (e.g. from Low Stock Restock flow)
+  React.useEffect(() => {
+    if (prefilledPurchase) {
+      setPlantName(prefilledPurchase.plantName);
+      setPlantSize(prefilledPurchase.plantSize);
+      if (onClearPrefilled) {
+        onClearPrefilled();
+      }
+    }
+  }, [prefilledPurchase, onClearPrefilled]);
 
   // For new plants, we need to gather an expected selling price to initialize inventory properly.
   const [expectedSellingPrice, setExpectedSellingPrice] = useState("");
@@ -36,7 +56,9 @@ export default function PurchaseView({ inventory, purchases, onAddPurchase, isRe
 
   // Adjust size selection depending on plant name changes
   React.useEffect(() => {
-    if (existingSizesForPlant.length > 0) {
+    if (prefilledPurchase && prefilledPurchase.plantSize && existingSizesForPlant.includes(prefilledPurchase.plantSize)) {
+      setPlantSize(prefilledPurchase.plantSize);
+    } else if (existingSizesForPlant.length > 0) {
       setPlantSize(existingSizesForPlant[0]);
     } else {
       setPlantSize("");

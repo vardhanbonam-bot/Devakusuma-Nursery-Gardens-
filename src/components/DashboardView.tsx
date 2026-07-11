@@ -53,6 +53,13 @@ export default function DashboardView({
   const [txFilter, setTxFilter] = useState<"all" | "sale" | "purchase" | "expense">("all");
   const [searchQuery, setSearchQuery] = useState("");
 
+  // Interactive Chart state controls
+  const [hoveredMonthIdx, setHoveredMonthIdx] = useState<number | null>(null);
+  const [selectedMonthIdx, setSelectedMonthIdx] = useState<number | null>(null);
+  const [showSalesSeries, setShowSalesSeries] = useState(true);
+  const [showPurchasesSeries, setShowPurchasesSeries] = useState(true);
+  const [showExpensesSeries, setShowExpensesSeries] = useState(true);
+
   // Editing state
   const [editingTx, setEditingTx] = useState<{
     id: string;
@@ -72,13 +79,22 @@ export default function DashboardView({
     description: string;
   } | null>(null);
 
+  const parseLocalDate = (dateStr: string) => {
+    if (!dateStr) return new Date();
+    const parts = dateStr.split("-").map(Number);
+    if (parts.length === 3) {
+      return new Date(parts[0], parts[1] - 1, parts[2]);
+    }
+    return new Date(dateStr);
+  };
+
   // Helper date parsing
   const getDashboardMetrics = () => {
-    const today = new Date(targetDateStr);
+    const today = parseLocalDate(targetDateStr);
     const todayStr = targetDateStr;
 
     // Last 7 days boundary
-    const sevenDaysAgo = new Date(today);
+    const sevenDaysAgo = parseLocalDate(targetDateStr);
     sevenDaysAgo.setDate(today.getDate() - 7);
 
     // Current month/year
@@ -91,7 +107,8 @@ export default function DashboardView({
     let revenueYear = 0;
 
     sales.forEach((s) => {
-      const saleDateObj = new Date(s.saleDate);
+      if (!s.saleDate) return;
+      const saleDateObj = parseLocalDate(s.saleDate);
       const val = s.totalSaleValue;
 
       // Today
@@ -100,7 +117,11 @@ export default function DashboardView({
       }
 
       // Week
-      if (saleDateObj >= sevenDaysAgo && saleDateObj <= today) {
+      const compareDate = new Date(saleDateObj.getFullYear(), saleDateObj.getMonth(), saleDateObj.getDate());
+      const startDate = new Date(sevenDaysAgo.getFullYear(), sevenDaysAgo.getMonth(), sevenDaysAgo.getDate());
+      const endDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+
+      if (compareDate >= startDate && compareDate <= endDate) {
         revenueWeek += val;
       }
 
@@ -121,7 +142,8 @@ export default function DashboardView({
     let expensesYear = 0;
 
     expenses.forEach((e) => {
-      const expDateObj = new Date(e.date);
+      if (!e.date) return;
+      const expDateObj = parseLocalDate(e.date);
       const val = Number(e.amount || 0);
 
       // Today
@@ -130,7 +152,11 @@ export default function DashboardView({
       }
 
       // Week
-      if (expDateObj >= sevenDaysAgo && expDateObj <= today) {
+      const compareDate = new Date(expDateObj.getFullYear(), expDateObj.getMonth(), expDateObj.getDate());
+      const startDate = new Date(sevenDaysAgo.getFullYear(), sevenDaysAgo.getMonth(), sevenDaysAgo.getDate());
+      const endDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+
+      if (compareDate >= startDate && compareDate <= endDate) {
         expensesWeek += val;
       }
 
@@ -233,17 +259,39 @@ export default function DashboardView({
     .sort((a, b) => a.sold - b.sold) // lowest sales first
     .slice(0, 4);
 
-  // 3. Monthly Sales trends (e.g. 2026 data grouped by month)
+  // 3. Monthly Financial Trends grouped dynamically by selected target year
+  const targetYear = parseLocalDate(targetDateStr).getFullYear();
   const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  const monthlyTotals = Array(12).fill(0);
+  
+  const monthlyTotals = Array(12).fill(0);      // Sales Revenue
+  const monthlyPurchases = Array(12).fill(0);   // Stock Procurement Cost
+  const monthlyExpenses = Array(12).fill(0);    // Standalone Operational Costs
+
   sales.forEach((s) => {
-    const date = new Date(s.saleDate);
-    if (date.getFullYear() === 2026) {
+    if (!s.saleDate) return;
+    const date = parseLocalDate(s.saleDate);
+    if (date.getFullYear() === targetYear) {
       monthlyTotals[date.getMonth()] += s.totalSaleValue;
     }
   });
 
-  const maxMonthValue = Math.max(...monthlyTotals, 1000);
+  purchases.forEach((p) => {
+    if (!p.purchaseDate) return;
+    const date = parseLocalDate(p.purchaseDate);
+    if (date.getFullYear() === targetYear) {
+      monthlyPurchases[date.getMonth()] += p.totalPurchaseCost;
+    }
+  });
+
+  expenses.forEach((e) => {
+    if (!e.date) return;
+    const date = parseLocalDate(e.date);
+    if (date.getFullYear() === targetYear) {
+      monthlyExpenses[date.getMonth()] += Number(e.amount || 0);
+    }
+  });
+
+  const maxMonthValue = Math.max(...monthlyTotals, ...monthlyPurchases, ...monthlyExpenses, 1000);
 
   // 4. Seasonal Performance Analysis
   const seasonStats: { [key: string]: number } = {
@@ -572,63 +620,376 @@ export default function DashboardView({
       </div>
 
       {/* Middle charts portion (Monthly Trends and Seasonal Performance) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Monthly Sales Trends */}
-        <div className="bg-white border border-editorial-primary/10 p-6 md:p-8 rounded-2xl shadow-xs lg:col-span-2">
-          <h3 className="text-sm uppercase tracking-wider font-bold text-editorial-dark font-sans mb-6 flex items-center gap-2">
-            <BarChart2 className="w-4 h-4 text-editorial-primary" />
-            Monthly Sales Revenue Visualizer (2026)
-          </h3>
-          <div className="h-48 flex items-end justify-between gap-2 pt-4">
-            {monthlyTotals.map((val, idx) => {
-              const heightPercent = maxMonthValue > 0 ? (val / maxMonthValue) * 100 : 0;
-              return (
-                <div key={idx} className="flex-1 flex flex-col items-center gap-2 h-full justify-end">
-                  <div className="w-full relative group">
-                    {val > 0 && (
-                      <div className="absolute bottom-full left-1/2 -translate-x-1/2 bg-editorial-dark text-[#F5F5F0] text-[9px] font-mono px-1.5 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap mb-1 z-10">
-                        ₹{val}
-                      </div>
-                    )}
-                    <div
-                      style={{ height: `${heightPercent || 4}%` }}
-                      className={`w-full rounded-t-[1px] transition-all duration-300 ${
-                        val > 0 ? "bg-editorial-primary hover:bg-editorial-dark" : "bg-stone-100"
-                      }`}
-                    ></div>
-                  </div>
-                  <span className="text-[9px] font-mono text-editorial-primary/60 uppercase tracking-widest">{monthNames[idx]}</span>
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6" id="analytics-charts-panel">
+        {/* Monthly Sales & Expenses Dual-Series Interactive Chart */}
+        <div className="bg-white border border-editorial-primary/10 p-6 md:p-8 rounded-2xl shadow-xs lg:col-span-2 flex flex-col justify-between">
+          <div>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700">
+                    <BarChart2 className="w-4 h-4" />
+                  </span>
+                  <h3 className="text-sm uppercase tracking-wider font-bold text-editorial-dark font-sans">
+                    Interactive Financial Performance ({targetYear})
+                  </h3>
                 </div>
-              );
-            })}
+                <p className="text-xs text-editorial-primary/70 font-serif italic">
+                  Compare incoming revenue, stock procurements, and standalone expenses side-by-side.
+                </p>
+              </div>
+
+              {/* Dynamic Series Legend & Controls */}
+              <div className="flex flex-wrap gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowSalesSeries(prev => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border transition cursor-pointer select-none ${
+                    showSalesSeries 
+                      ? "bg-emerald-50 text-emerald-800 border-emerald-300 shadow-[0_1px_2px_rgba(16,185,129,0.1)]" 
+                      : "bg-stone-50 text-stone-400 border-stone-200 line-through"
+                  }`}
+                >
+                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                  Sales (Out)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPurchasesSeries(prev => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border transition cursor-pointer select-none ${
+                    showPurchasesSeries 
+                      ? "bg-amber-50 text-amber-800 border-amber-300 shadow-[0_1px_2px_rgba(245,158,11,0.1)]" 
+                      : "bg-stone-50 text-stone-400 border-stone-200 line-through"
+                  }`}
+                >
+                  <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                  Procurement (In)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowExpensesSeries(prev => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border transition cursor-pointer select-none ${
+                    showExpensesSeries 
+                      ? "bg-rose-50 text-rose-800 border-rose-300 shadow-[0_1px_2px_rgba(244,63,94,0.1)]" 
+                      : "bg-stone-50 text-stone-400 border-stone-200 line-through"
+                  }`}
+                >
+                  <span className="w-2 h-2 rounded-full bg-rose-500"></span>
+                  Expenses (Out)
+                </button>
+              </div>
+            </div>
+
+            {/* Financial Grid Canvas */}
+            <div className="relative pt-6 pb-2">
+              {/* Dynamic Y-Axis Labels & Guideline Markers */}
+              <div className="absolute inset-x-0 top-6 bottom-8 flex flex-col justify-between pointer-events-none select-none">
+                {[1, 0.75, 0.5, 0.25, 0].map((ratio, index) => {
+                  const val = Math.round(maxMonthValue * ratio);
+                  return (
+                    <div key={index} className="w-full flex items-center gap-2">
+                      <span className="text-[9px] font-mono text-stone-400 w-12 text-right">
+                        ₹{val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val}
+                      </span>
+                      <div className="flex-1 border-t border-dashed border-stone-200/50"></div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Responsive Columns Container */}
+              <div className="h-56 relative z-10 flex items-end justify-between gap-3 pt-2 pl-14">
+                {monthNames.map((name, idx) => {
+                  const salesVal = monthlyTotals[idx];
+                  const purchaseVal = monthlyPurchases[idx];
+                  const expenseVal = monthlyExpenses[idx];
+
+                  // Calculated Heights
+                  const hSales = maxMonthValue > 0 ? (salesVal / maxMonthValue) * 100 : 0;
+                  const hPurchases = maxMonthValue > 0 ? (purchaseVal / maxMonthValue) * 100 : 0;
+                  const hExpenses = maxMonthValue > 0 ? (expenseVal / maxMonthValue) * 100 : 0;
+
+                  const isHovered = hoveredMonthIdx === idx;
+                  const isSelected = selectedMonthIdx === idx;
+
+                  return (
+                    <div
+                      key={idx}
+                      className={`flex-1 h-full flex flex-col justify-end items-center relative group transition-all duration-200 ${
+                        isHovered ? "scale-[1.02]" : ""
+                      }`}
+                      onMouseEnter={() => setHoveredMonthIdx(idx)}
+                      onMouseLeave={() => setHoveredMonthIdx(null)}
+                      onClick={() => setSelectedMonthIdx(selectedMonthIdx === idx ? null : idx)}
+                    >
+                      {/* Interactive click indicator highlight */}
+                      {isSelected && (
+                        <div className="absolute -inset-x-1.5 -top-2 -bottom-2 bg-stone-100/60 rounded-xl border border-editorial-primary/15 -z-10 pointer-events-none shadow-xs" />
+                      )}
+
+                      {/* Grouped Columns Side-By-Side */}
+                      <div className="w-full flex items-end justify-center gap-1.5 h-full max-w-[60px]">
+                        {showSalesSeries && (
+                          <div
+                            style={{ height: `${Math.max(hSales, salesVal > 0 ? 3 : 0)}%` }}
+                            className={`w-3 md:w-3.5 rounded-t-lg transition-all duration-300 cursor-pointer bg-gradient-to-t ${
+                              isHovered 
+                                ? "from-emerald-500 to-teal-300 shadow-[0_0_12px_rgba(16,185,129,0.5)] scale-x-110" 
+                                : "from-emerald-600 to-teal-400/90 shadow-[0_2px_6px_rgba(16,185,129,0.15)]"
+                            }`}
+                            title={`Revenue: ₹${salesVal}`}
+                          />
+                        )}
+                        {showPurchasesSeries && (
+                          <div
+                            style={{ height: `${Math.max(hPurchases, purchaseVal > 0 ? 3 : 0)}%` }}
+                            className={`w-3 md:w-3.5 rounded-t-lg transition-all duration-300 cursor-pointer bg-gradient-to-t ${
+                              isHovered 
+                                ? "from-amber-500 to-orange-300 shadow-[0_0_12px_rgba(245,158,11,0.5)] scale-x-110" 
+                                : "from-amber-600 to-orange-400/90 shadow-[0_2px_6px_rgba(245,158,11,0.15)]"
+                            }`}
+                            title={`Procurement: ₹${purchaseVal}`}
+                          />
+                        )}
+                        {showExpensesSeries && (
+                          <div
+                            style={{ height: `${Math.max(hExpenses, expenseVal > 0 ? 3 : 0)}%` }}
+                            className={`w-3 md:w-3.5 rounded-t-lg transition-all duration-300 cursor-pointer bg-gradient-to-t ${
+                              isHovered 
+                                ? "from-rose-500 to-pink-300 shadow-[0_0_12px_rgba(244,63,94,0.5)] scale-x-110" 
+                                : "from-rose-600 to-pink-400/90 shadow-[0_2px_6px_rgba(244,63,94,0.15)]"
+                            }`}
+                            title={`Expenses: ₹${expenseVal}`}
+                          />
+                        )}
+                      </div>
+
+                      {/* Month Label */}
+                      <span className={`text-[10px] font-mono mt-3.5 select-none transition-colors duration-150 ${
+                        isHovered || isSelected ? "text-editorial-dark font-extrabold" : "text-stone-400"
+                      }`}>
+                        {name}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Hover Tooltip - Positioned stably inside the card */}
+            <div className="mt-4 border border-stone-100 bg-stone-50/75 p-3 rounded-xl min-h-[60px] flex items-center justify-between transition-all">
+              {hoveredMonthIdx !== null ? (
+                (() => {
+                  const s = monthlyTotals[hoveredMonthIdx];
+                  const p = monthlyPurchases[hoveredMonthIdx];
+                  const e = monthlyExpenses[hoveredMonthIdx];
+                  const cashflow = s - p - e;
+                  return (
+                    <div className="flex items-center justify-between w-full animate-fadeIn">
+                      <div className="flex items-center gap-3">
+                        <span className="text-xs font-bold text-stone-800 font-sans uppercase tracking-wider">
+                          {monthNames[hoveredMonthIdx]} Details:
+                        </span>
+                        <div className="flex items-center gap-3 text-[11px] font-mono">
+                          <span className="text-emerald-700">Sales: <strong>₹{s.toLocaleString("en-IN")}</strong></span>
+                          <span className="text-stone-300">|</span>
+                          <span className="text-amber-700">Procure: <strong>₹{p.toLocaleString("en-IN")}</strong></span>
+                          <span className="text-stone-300">|</span>
+                          <span className="text-rose-700">Operate: <strong>₹{e.toLocaleString("en-IN")}</strong></span>
+                        </div>
+                      </div>
+                      <span className={`text-xs font-sans px-2.5 py-0.5 rounded-md font-bold uppercase tracking-wide border ${
+                        cashflow >= 0 
+                          ? "bg-emerald-50 text-emerald-800 border-emerald-100" 
+                          : "bg-rose-50 text-rose-800 border-rose-100"
+                      }`}>
+                        Net: {cashflow >= 0 ? "+" : ""}₹{cashflow.toLocaleString("en-IN")}
+                      </span>
+                    </div>
+                  );
+                })()
+              ) : (
+                <div className="flex items-center gap-2 text-stone-400 text-xs italic font-serif mx-auto">
+                  <Activity className="w-4 h-4 text-stone-300 shrink-0" />
+                  Hover over columns to analyze monthly incoming/outgoing ledger balances.
+                </div>
+              )}
+            </div>
           </div>
+
+          {/* Drilldown Section for Selected Month */}
+          {selectedMonthIdx !== null && (
+            <div className="mt-4 p-4 border border-editorial-primary/10 bg-editorial-bg/30 rounded-xl space-y-3 animate-slideDown">
+              <div className="flex items-center justify-between border-b border-stone-200/50 pb-2">
+                <span className="text-xs font-sans font-bold uppercase tracking-wider text-stone-700">
+                  Transaction Audit &bull; {monthNames[selectedMonthIdx]} {targetYear}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedMonthIdx(null)}
+                  className="text-stone-400 hover:text-stone-700 transition cursor-pointer text-xs"
+                >
+                  Clear filter
+                </button>
+              </div>
+
+              {(() => {
+                const selMonth = selectedMonthIdx;
+                const filteredSales = sales.filter(s => {
+                  if (!s.saleDate) return false;
+                  const date = parseLocalDate(s.saleDate);
+                  return date.getMonth() === selMonth && date.getFullYear() === targetYear;
+                });
+
+                const filteredPurchases = purchases.filter(p => {
+                  if (!p.purchaseDate) return false;
+                  const date = parseLocalDate(p.purchaseDate);
+                  return date.getMonth() === selMonth && date.getFullYear() === targetYear;
+                });
+
+                const filteredExpenses = expenses.filter(e => {
+                  if (!e.date) return false;
+                  const date = parseLocalDate(e.date);
+                  return date.getMonth() === selMonth && date.getFullYear() === targetYear;
+                });
+
+                const totalSales = filteredSales.reduce((acc, curr) => acc + curr.totalSaleValue, 0);
+                const totalExpenses = filteredExpenses.reduce((acc, curr) => acc + Number(curr.amount || 0), 0) + filteredPurchases.reduce((acc, curr) => acc + curr.totalPurchaseCost, 0);
+
+                if (filteredSales.length === 0 && filteredPurchases.length === 0 && filteredExpenses.length === 0) {
+                  return <p className="text-xs text-stone-400 italic text-center py-2 font-serif">No transaction receipts recorded in this month.</p>;
+                }
+
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[11px] font-sans">
+                    <div className="space-y-1.5 bg-white p-3 rounded-lg border border-stone-200/30">
+                      <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider">Month Sales Receipts ({filteredSales.length})</span>
+                      <div className="max-h-[100px] overflow-y-auto divide-y divide-stone-100 pr-1 space-y-1">
+                        {filteredSales.map(s => (
+                          <div key={s.id} className="flex justify-between py-1 text-stone-600 font-serif">
+                            <span className="truncate">{s.customerName} ({s.plantName || "Multiple Items"})</span>
+                            <span className="font-mono font-bold text-stone-800">₹{s.totalSaleValue.toLocaleString("en-IN")}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="border-t border-stone-100 pt-1.5 flex justify-between font-bold text-stone-800">
+                        <span>Sum Total Sales:</span>
+                        <span className="font-mono text-emerald-700">₹{totalSales.toLocaleString("en-IN")}</span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 bg-white p-3 rounded-lg border border-stone-200/30">
+                      <span className="text-[10px] font-bold text-rose-800 uppercase tracking-wider">Month Expenses & Buy Orders ({filteredExpenses.length + filteredPurchases.length})</span>
+                      <div className="max-h-[100px] overflow-y-auto divide-y divide-stone-100 pr-1 space-y-1">
+                        {filteredPurchases.map(p => (
+                          <div key={p.id} className="flex justify-between py-1 text-amber-800 font-serif">
+                            <span className="truncate">Buy: {p.plantName}</span>
+                            <span className="font-mono font-bold">₹{p.totalPurchaseCost.toLocaleString("en-IN")}</span>
+                          </div>
+                        ))}
+                        {filteredExpenses.map(e => (
+                          <div key={e.id} className="flex justify-between py-1 text-rose-800 font-serif">
+                            <span className="truncate">{e.category}: {e.subcategory}</span>
+                            <span className="font-mono font-bold">₹{Number(e.amount).toLocaleString("en-IN")}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="border-t border-stone-100 pt-1.5 flex justify-between font-bold text-stone-800">
+                        <span>Sum Total Spent:</span>
+                        <span className="font-mono text-rose-700">₹{totalExpenses.toLocaleString("en-IN")}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
         </div>
 
-        {/* Crop Seasonal Performance */}
+        {/* Dynamic Concentric Rings Seasonal Performance Indicator */}
         <div className="bg-white border border-editorial-primary/10 p-6 md:p-8 rounded-2xl shadow-xs flex flex-col justify-between">
           <div>
-            <h3 className="text-sm uppercase tracking-wider font-bold text-editorial-dark font-sans mb-3 flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-editorial-primary" />
-              Seasonal Crop Inflow
-            </h3>
-            <p className="text-xs text-editorial-primary/70 mb-5 font-serif italic leading-relaxed">
-              Nursery customer demand split by peak harvest seasons.
+            <div className="flex items-center gap-2 mb-3">
+              <span className="p-1.5 rounded-lg bg-blue-50 text-blue-700">
+                <Calendar className="w-4 h-4" />
+              </span>
+              <h3 className="text-sm uppercase tracking-wider font-bold text-editorial-dark font-sans">
+                Seasonal Crop Inflow
+              </h3>
+            </div>
+            <p className="text-xs text-editorial-primary/70 mb-6 font-serif italic leading-relaxed">
+              Real customer demand split by botanical peak harvest cycles.
             </p>
-            <div className="space-y-4">
-              {Object.entries(seasonStats).map(([season, rev]) => {
+
+            {/* Premium Concentric Circle Gauge */}
+            <div className="flex justify-center items-center py-4 relative">
+              <svg className="w-32 h-32 transform -rotate-90 filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.05)]" viewBox="0 0 100 100">
+                {/* Background tracks */}
+                <circle cx="50" cy="50" r="40" stroke="#f1f5f9" strokeWidth="4.5" fill="transparent" />
+                <circle cx="50" cy="50" r="32" stroke="#f1f5f9" strokeWidth="4.5" fill="transparent" />
+                <circle cx="50" cy="50" r="24" stroke="#f1f5f9" strokeWidth="4.5" fill="transparent" />
+                <circle cx="50" cy="50" r="16" stroke="#f1f5f9" strokeWidth="4.5" fill="transparent" />
+
+                {(() => {
+                  const total = Object.values(seasonStats).reduce((acc, val) => acc + val, 0) || 1;
+                  const order = ["Summer", "Monsoon", "Winter", "Spring"];
+                  const colors = ["#F59E0B", "#10B981", "#3B82F6", "#EC4899"];
+                  const radii = [40, 32, 24, 16];
+
+                  return order.map((season, i) => {
+                    const value = seasonStats[season] || 0;
+                    const percent = value / total;
+                    const r = radii[i];
+                    const circ = 2 * Math.PI * r;
+                    const strokeOffset = circ - (percent * circ);
+
+                    return (
+                      <circle
+                        key={season}
+                        cx="50"
+                        cy="50"
+                        r={r}
+                        stroke={colors[i]}
+                        strokeWidth="4.5"
+                        strokeLinecap="round"
+                        strokeDasharray={circ}
+                        strokeDashoffset={strokeOffset}
+                        fill="transparent"
+                        className="transition-all duration-1000 ease-out"
+                        title={`${season}: ${Math.round(percent * 100)}%`}
+                      />
+                    );
+                  });
+                })()}
+              </svg>
+              {/* Central Leaf Badge inside gauge */}
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                <Trees className="w-6 h-6 text-emerald-600/60" />
+              </div>
+            </div>
+
+            {/* Detailed Seasonal Bento Legends */}
+            <div className="grid grid-cols-2 gap-3 mt-6">
+              {Object.entries(seasonStats).map(([season, rev], index) => {
                 const total = Object.values(seasonStats).reduce((acc, val) => acc + val, 0) || 1;
                 const percentage = Math.round((rev / total) * 100);
+                const colors = [
+                  { bg: "bg-amber-50/50", border: "border-amber-200/30", text: "text-amber-800", dot: "bg-amber-500" },
+                  { bg: "bg-emerald-50/50", border: "border-emerald-200/30", text: "text-emerald-800", dot: "bg-emerald-500" },
+                  { bg: "bg-blue-50/50", border: "border-blue-200/30", text: "text-blue-800", dot: "bg-blue-500" },
+                  { bg: "bg-rose-50/50", border: "border-rose-200/30", text: "text-rose-800", dot: "bg-rose-500" }
+                ];
+                const activeStyle = colors[index % colors.length];
+
                 return (
-                  <div key={season} className="space-y-1.5">
-                    <div className="flex justify-between text-xs">
-                      <span className="font-serif font-medium text-editorial-dark">{season} Species</span>
-                      <span className="text-editorial-primary/70 font-mono text-[10px]">₹{rev.toLocaleString("en-IN")} ({percentage}%)</span>
+                  <div key={season} className={`p-2.5 rounded-xl border ${activeStyle.bg} ${activeStyle.border} flex flex-col justify-between hover:scale-[1.01] transition-transform`}>
+                    <div className="flex items-center gap-1.5">
+                      <span className={`w-1.5 h-1.5 rounded-full ${activeStyle.dot}`} />
+                      <span className="font-serif font-bold text-stone-800 text-[11px]">{season}</span>
                     </div>
-                    <div className="w-full bg-editorial-bg h-[3px] rounded-full overflow-hidden">
-                      <div
-                        style={{ width: `${percentage}%` }}
-                        className="bg-editorial-primary h-full transition-all duration-500"
-                      ></div>
+                    <div className="mt-1.5 text-right">
+                      <span className={`font-mono text-[11px] font-extrabold ${activeStyle.text}`}>₹{rev.toLocaleString("en-IN")}</span>
+                      <span className="text-[9px] text-stone-500 font-mono block">Contribution: {percentage}%</span>
                     </div>
                   </div>
                 );

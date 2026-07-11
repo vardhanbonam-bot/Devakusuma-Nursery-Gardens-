@@ -3,6 +3,7 @@ import { NurseryUser } from "../types";
 import { X, Upload, Check, RefreshCw, AlertCircle, Image as ImageIcon, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
 import { saveItem } from "../lib/firebase";
+import NeonPlantLogo from "./NeonPlantLogo";
 
 interface BrandingModalProps {
   isOpen: boolean;
@@ -326,70 +327,26 @@ export default function BrandingModal({
                 1. Application Logo
               </span>
               <p className="text-[11px] text-stone-400 mt-0.5 leading-tight">
-                Change the main nursery seal loaded at the top-left corner on all active tablets or devices.
+                Branded Simple Neon Plant Sprout Logo is active across all system sessions.
               </p>
             </div>
 
             {/* Logo Preview box */}
-            <div className="flex items-center justify-center p-4 rounded-2xl bg-stone-50 border border-stone-100 min-h-[100px]">
+            <div className="flex items-center justify-center p-6 rounded-2xl bg-[#0C120E] border border-stone-800 min-h-[140px]">
               <div className="text-center">
-                <img
-                  src={appLogo}
-                  alt="App Logo Preview"
-                  className="w-16 h-16 md:w-20 md:h-20 object-contain mx-auto bg-stone-100/40 p-2 rounded-xl"
-                  referrerPolicy="no-referrer"
-                />
-                <span className="block text-[10px] text-stone-400 font-mono mt-2">
-                  {appLogo === "/logo.svg" ? "Original Default Vector" : "Custom Dynamic Graphic"}
+                <NeonPlantLogo className="w-16 h-16 md:w-20 md:h-20 mx-auto" />
+                <span className="block text-[10px] text-emerald-400/80 font-mono mt-2 uppercase tracking-widest animate-pulse">
+                  Neon Plant Sprout Logo
                 </span>
               </div>
             </div>
 
-            {/* Logo Upload Dropzone */}
-            <div
-              onDragOver={handleDragOverLogo}
-              onDragLeave={handleDragLeaveLogo}
-              onDrop={handleDropLogo}
-              onClick={() => logoInputRef.current?.click()}
-              className={`border-2 border-dashed rounded-2xl p-5 text-center cursor-pointer transition-all ${
-                logoDragActive
-                  ? "border-editorial-primary bg-editorial-primary/5"
-                  : "border-stone-200 hover:border-editorial-primary hover:bg-stone-50/50"
-              }`}
-            >
-              <input
-                type="file"
-                ref={logoInputRef}
-                className="hidden"
-                accept="image/*"
-                onChange={(e) => {
-                  if (e.target.files && e.target.files[0]) handleLogoUpload(e.target.files[0]);
-                }}
-              />
-              <Upload className="w-6 h-6 text-stone-400 mx-auto mb-2" />
-              <p className="text-xs font-sans font-bold text-editorial-dark">
-                Click or drag logo here
-              </p>
-              <p className="text-[10px] text-stone-400 mt-1">
-                SVG, PNG, or JPG (optimal size 128x128)
+            {/* Logo Description explaining lock to match custom neon system requirement */}
+            <div className="border border-stone-200 rounded-2xl p-4 bg-stone-50/50 text-[11px] text-stone-500 font-serif italic leading-relaxed text-center">
+              <p>
+                To preserve visual brand alignment with the simple neon design directive, the master logo upload has been locked. The elegant neon glowing botanical sprout is rendered dynamically on all screens.
               </p>
             </div>
-
-            {appLogo !== "/logo.svg" && (
-              <button
-                type="button"
-                disabled={isUploadingLogo}
-                onClick={handleResetLogo}
-                className="w-full py-2.5 rounded-xl border border-stone-200 hover:border-red-200 bg-white hover:bg-red-50 text-red-600 hover:text-red-700 font-sans text-[10px] uppercase font-bold tracking-wider transition cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                {isUploadingLogo ? (
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Trash2 className="w-3.5 h-3.5" />
-                )}
-                Restore Default Vector Seal
-              </button>
-            )}
           </div>
 
           {/* Member Profile Avatar Section */}

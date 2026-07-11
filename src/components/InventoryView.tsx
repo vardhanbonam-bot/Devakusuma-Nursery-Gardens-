@@ -1,6 +1,7 @@
 import React, { useState, useRef } from "react";
 import { InventoryItem } from "../types";
-import { Leaf, Plus, Sparkles, AlertTriangle, FileSpreadsheet, Search, Check, Upload, Edit2, Trash2 } from "lucide-react";
+import { Leaf, Plus, Sparkles, AlertTriangle, FileSpreadsheet, Search, Check, Upload, Edit2, Trash2, Calendar, TrendingUp, Download, Percent } from "lucide-react";
+import { PLANT_PEAK_SEASONS } from "../sampleData";
 
 interface InventoryViewProps {
   inventory: InventoryItem[];
@@ -10,6 +11,7 @@ interface InventoryViewProps {
   onDeletePlant: (id: string) => void;
   onMassDeletePlants?: (ids: string[]) => void;
   isReadOnly?: boolean;
+  onRestockTrigger?: (plantName: string, plantSize: string) => void;
 }
 
 export default function InventoryView({
@@ -20,9 +22,15 @@ export default function InventoryView({
   onDeletePlant,
   onMassDeletePlants,
   isReadOnly = false,
+  onRestockTrigger,
 }: InventoryViewProps) {
   // Add Plant Form State
   const [showAddForm, setShowAddForm] = useState(false);
+  
+  // Profit Margin Estimator State
+  const [showProfitCalculator, setShowProfitCalculator] = useState(false);
+  const [calcCostPrice, setCalcCostPrice] = useState("50");
+  const [calcSellingPrice, setCalcSellingPrice] = useState("120");
   const [plantName, setPlantName] = useState("");
   const [plantSize, setPlantSize] = useState("1 ft");
   const [quantity, setQuantity] = useState("");
@@ -57,6 +65,28 @@ export default function InventoryView({
 
   // Available Sizes for Dropdowns
   const sizeOptions = ["1 ft", "2 ft", "3 ft", "4 ft", "5 ft", "Creeper", "Seedling", "Sapling"];
+
+  // Handle CSV database export
+  const handleExportCSV = () => {
+    const headers = ["Plant Name", "Size", "Quantity Available", "Selling Price (INR)", "Est Value (INR)", "Peak Season"];
+    const rows = inventory.map(item => [
+      `"${item.plantName.replace(/"/g, '""')}"`,
+      `"${item.plantSize}"`,
+      item.quantityAvailable,
+      item.sellingPrice,
+      item.quantityAvailable * item.sellingPrice,
+      `"${PLANT_PEAK_SEASONS[item.plantName] || 'All Year'}"`
+    ]);
+    const csvContent = "data:text/csv;charset=utf-8," 
+      + [headers.join(","), ...rows.map(e => e.join(","))].join("\n");
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `Devakusuma_Inventory_${new Date().toISOString().split('T')[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
 
   // Handle manual submit
   const handleSubmit = (e: React.FormEvent) => {
@@ -406,9 +436,18 @@ export default function InventoryView({
         </div>
 
         {isReadOnly ? (
-          <div className="px-4 py-2 border border-stone-200 bg-stone-50 rounded-full font-sans text-[10px] font-bold uppercase tracking-wider text-stone-600 flex items-center gap-1.5 shadow-xs select-none">
-            <span className="w-1.5 h-1.5 rounded-full bg-stone-400"></span>
-            View Only Mode
+          <div className="flex gap-2 flex-wrap items-center">
+            <button
+              onClick={handleExportCSV}
+              className="px-3 md:px-5 py-2 md:py-2.5 rounded-full text-[10px] md:text-xs font-sans uppercase tracking-wider font-bold transition border border-editorial-primary/20 text-editorial-dark bg-editorial-bg hover:bg-white shrink-0 cursor-pointer flex items-center gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export CSV
+            </button>
+            <div className="px-4 py-2 border border-stone-200 bg-stone-50 rounded-full font-sans text-[10px] font-bold uppercase tracking-wider text-stone-600 flex items-center gap-1.5 shadow-xs select-none">
+              <span className="w-1.5 h-1.5 rounded-full bg-stone-400"></span>
+              View Only Mode
+            </div>
           </div>
         ) : (
           <div className="flex gap-2 md:gap-3 flex-wrap">
@@ -417,6 +456,7 @@ export default function InventoryView({
               onClick={() => {
                 setShowAddForm(!showAddForm);
                 setShowImportArea(false);
+                setShowProfitCalculator(false);
               }}
               className="px-3 md:px-5 py-2 md:py-2.5 rounded-full text-[10px] md:text-xs font-sans uppercase tracking-wider font-bold transition bg-editorial-primary text-white hover:bg-editorial-dark shrink-0 cursor-pointer"
             >
@@ -427,14 +467,143 @@ export default function InventoryView({
               onClick={() => {
                 setShowImportArea(!showImportArea);
                 setShowAddForm(false);
+                setShowProfitCalculator(false);
               }}
               className="px-3 md:px-5 py-2 md:py-2.5 rounded-full text-[10px] md:text-xs font-sans uppercase tracking-wider font-bold transition border border-editorial-primary/20 text-editorial-dark bg-editorial-bg hover:bg-white shrink-0 cursor-pointer"
             >
               Import Excel / CSV
             </button>
+            <button
+              id="btn-profit-calculator"
+              onClick={() => {
+                setShowProfitCalculator(!showProfitCalculator);
+                setShowAddForm(false);
+                setShowImportArea(false);
+              }}
+              className="px-3 md:px-5 py-2 md:py-2.5 rounded-full text-[10px] md:text-xs font-sans uppercase tracking-wider font-bold transition border border-indigo-500/20 text-indigo-700 bg-indigo-50/50 hover:bg-indigo-50 shrink-0 cursor-pointer flex items-center gap-1"
+            >
+              <Percent className="w-3.5 h-3.5" />
+              Margin Estimator
+            </button>
+            <button
+              onClick={handleExportCSV}
+              className="px-3 md:px-5 py-2 md:py-2.5 rounded-full text-[10px] md:text-xs font-sans uppercase tracking-wider font-bold transition border border-editorial-primary/20 text-editorial-dark bg-editorial-bg hover:bg-white shrink-0 cursor-pointer flex items-center gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export CSV
+            </button>
           </div>
         )}
       </div>
+
+      {/* Interactive Markup & Profit Calculator */}
+      {showProfitCalculator && (
+        <div className="bg-gradient-to-br from-indigo-50 via-purple-50 to-white p-6 md:p-8 rounded-2xl border border-indigo-200/50 shadow-sm space-y-6">
+          <div className="flex items-center gap-2 border-b border-indigo-100 pb-3">
+            <Percent className="w-5 h-5 text-indigo-600 animate-pulse" />
+            <div>
+              <h3 className="text-sm uppercase tracking-wider font-extrabold text-indigo-900 font-sans">
+                Interactive Profit Margin Estimator
+              </h3>
+              <p className="text-[11px] text-indigo-600/70 font-serif italic">
+                Simulate pricing strategies to maximize botanical profit margins.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <label className="text-[10px] font-sans font-bold uppercase tracking-wider text-indigo-900">Cost per Sapling / Graft (₹)</label>
+                <input
+                  type="number"
+                  placeholder="Cost Price"
+                  value={calcCostPrice}
+                  onChange={(e) => setCalcCostPrice(e.target.value)}
+                  className="w-full text-sm font-mono bg-white border border-indigo-200 rounded-xl p-3 text-indigo-900 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[10px] font-sans font-bold uppercase tracking-wider text-indigo-900">Target Selling Price (₹)</label>
+                <input
+                  type="number"
+                  placeholder="Selling Price"
+                  value={calcSellingPrice}
+                  onChange={(e) => setCalcSellingPrice(e.target.value)}
+                  className="w-full text-sm font-mono bg-white border border-indigo-200 rounded-xl p-3 text-indigo-900 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+
+              {/* Dynamic Markup Presets */}
+              <div className="space-y-1">
+                <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-indigo-900/60 block mb-1.5">Apply Standard Markups</span>
+                <div className="flex gap-2">
+                  {[30, 50, 80, 100].map((pct) => {
+                    const costVal = parseFloat(calcCostPrice) || 0;
+                    return (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => {
+                          const calculatedPrice = costVal * (1 + pct / 100);
+                          setCalcSellingPrice(calculatedPrice.toFixed(0));
+                        }}
+                        className="flex-1 py-1 px-2 text-[10px] font-mono font-bold rounded-lg border border-indigo-200 hover:border-indigo-500 bg-white hover:bg-indigo-50 text-indigo-700 transition cursor-pointer"
+                      >
+                        +{pct}%
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Calculations and Output Cards */}
+            <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-4 items-stretch">
+              {(() => {
+                const cost = parseFloat(calcCostPrice) || 0;
+                const selling = parseFloat(calcSellingPrice) || 0;
+                const profit = selling - cost;
+                const marginPct = selling > 0 ? (profit / selling) * 100 : 0;
+                const markupPct = cost > 0 ? (profit / cost) * 100 : 0;
+
+                return (
+                  <>
+                    <div className="bg-white border border-indigo-100 rounded-xl p-4 flex flex-col justify-between shadow-xs">
+                      <span className="text-[9px] font-sans font-bold uppercase tracking-widest text-stone-400">Net Profit</span>
+                      <div className="my-2">
+                        <span className="text-2xl font-mono font-extrabold text-indigo-950">₹{profit.toFixed(1)}</span>
+                      </div>
+                      <span className="text-[10px] font-serif italic text-stone-500">Per unit sold</span>
+                    </div>
+
+                    <div className="bg-white border border-indigo-100 rounded-xl p-4 flex flex-col justify-between shadow-xs">
+                      <span className="text-[9px] font-sans font-bold uppercase tracking-widest text-stone-400">Profit Margin</span>
+                      <div className="my-2">
+                        <span className={`text-2xl font-mono font-extrabold ${marginPct >= 30 ? 'text-emerald-600' : 'text-amber-600'}`}>
+                          {marginPct.toFixed(1)}%
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-serif italic text-stone-500">Of total sales revenue</span>
+                    </div>
+
+                    <div className="bg-indigo-950 text-indigo-100 rounded-xl p-4 flex flex-col justify-between shadow-xs">
+                      <span className="text-[9px] font-sans font-bold uppercase tracking-widest text-indigo-300">Markup (ROI)</span>
+                      <div className="my-2">
+                        <span className="text-2xl font-mono font-extrabold text-emerald-400">
+                          {markupPct.toFixed(1)}%
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-serif italic text-indigo-200">Added to initial cost</span>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add New Plant Form */}
       {showAddForm && (
@@ -943,8 +1112,17 @@ export default function InventoryView({
                           />
                         </td>
                       )}
-                      <td className="py-4 px-6 md:px-8 font-serif font-semibold text-[14px] text-editorial-dark">
-                        {item.plantName}
+                      <td className="py-4 px-6 md:px-8 font-serif">
+                        <div className="font-semibold text-[14px] text-editorial-dark">
+                          {item.plantName}
+                        </div>
+                        {/* Interactive Seasonal Peak Badge */}
+                        <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                          <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[9px] font-sans font-bold uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200/45">
+                            <Calendar className="w-2.5 h-2.5" />
+                            {PLANT_PEAK_SEASONS[item.plantName] ? `🌻 Peak: ${PLANT_PEAK_SEASONS[item.plantName]}` : "🌿 All Year Peak"}
+                          </span>
+                        </div>
                       </td>
                       <td className="py-4 px-6 font-mono text-xs text-editorial-primary/80">
                         {item.plantSize}
@@ -960,10 +1138,21 @@ export default function InventoryView({
                       </td>
                       <td className="py-4 px-6 text-center">
                         {isLow ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-sans uppercase tracking-wider font-bold rounded-full bg-red-50 text-red-700 border border-red-200/50">
-                            <AlertTriangle className="w-3 h-3" />
-                            Low Stock
-                          </span>
+                          <div className="flex flex-col items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-sans uppercase tracking-wider font-bold rounded-full bg-red-50 text-red-700 border border-red-200/50">
+                              <AlertTriangle className="w-3 h-3" />
+                              Low Stock
+                            </span>
+                            {onRestockTrigger && !isReadOnly && (
+                              <button
+                                type="button"
+                                onClick={() => onRestockTrigger(item.plantName, item.plantSize)}
+                                className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[9px] font-sans font-extrabold uppercase tracking-widest bg-emerald-100 hover:bg-emerald-200 text-emerald-800 transition cursor-pointer select-none animate-bounce"
+                              >
+                                ⚡ Restock
+                              </button>
+                            )}
+                          </div>
                         ) : (
                           <span className="inline-flex items-center px-2.5 py-1 text-[10px] font-sans uppercase tracking-wider font-bold rounded-full bg-editorial-primary/10 text-editorial-primary">
                             Healthy

@@ -39,6 +39,19 @@ interface ExpensesViewProps {
   isReadOnly?: boolean;
 }
 
+const DEFAULT_SUBCATEGORIES_BY_CAT: Record<string, string[]> = {
+  "Home": ["Rent/EMI", "Electricity", "Water bill", "Maintenance", "Groceries", "Household items", "Internet/Wi-Fi", "Other Home"],
+  "Soil & growing medium": ["Red Soil", "Coco Peat", "Vermi Compost", "River Sand", "Manure", "Clay Soil", "Mixing Labour", "Other Soil"],
+  "Labour wages": ["Daily Wages", "Monthly Salaries", "Contract Labour", "Overtime", "Bonus/Festive Pay", "Other Wages"],
+  "Electricity": ["Pump Set Power", "Office Power", "Greenhouse Lighting", "Backup Generator Diesel", "Solar Maintenance", "Other Electricity"],
+  "Fertilizers & pesticides": ["Organic Fertilizers", "Chemical Fertilizers", "Insecticides", "Fungicides", "Weedicides", "Growth Promoters", "Other Chemicals"],
+  "Pots & bags": ["Plastic Pots", "Ceramic Pots", "Grow Bags", "Seedling Trays", "Cement Pots", "Clay Pots", "Other Containers"],
+  "Plant maintenance": ["Pruning Tools", "Watering Cans & Hoses", "Shade Nets", "Weeding", "Grafting Tape & Wax", "Staking Sticks", "Other Maintenance"],
+  "Transportation": ["Tractor Fuel & Repair", "Lorry Freight", "Auto Fare", "Delivery Charges", "Loading/Unloading", "Staff Travel", "Other Transport"],
+  "Rent": ["Land Lease", "Office Rent", "Shop Rent", "Equipment Rental", "Warehouse Rent", "Other Rent"],
+  "Miscellaneous": ["Office Stationery", "Tea & Snacks", "Mobile/Internet Bill", "Safety Gear", "Emergency Repairs", "General Expenses"]
+};
+
 export default function ExpensesView({
   expenses,
   categories,
@@ -72,15 +85,77 @@ export default function ExpensesView({
   // Sorting state for subcategories within the creation form ("asc" | "desc")
   const [formSubcatSort, setFormSubcatSort] = useState<"asc" | "desc">("asc");
 
+  // Default hardcoded categories for backup, combined with Firestore-saved custom categories
+  const defaultCategories = useMemo(() => [
+    "Home",
+    "Soil & growing medium",
+    "Labour wages",
+    "Electricity",
+    "Fertilizers & pesticides",
+    "Pots & bags",
+    "Plant maintenance",
+    "Transportation",
+    "Rent",
+    "Miscellaneous"
+  ], []);
+
+  // Merge default categories with custom database categories, unique by name
+  const allCategoriesList = useMemo(() => {
+    const list = [...defaultCategories];
+    categories.forEach(cat => {
+      if (cat.name && !list.some(item => item.toLowerCase() === cat.name.toLowerCase())) {
+        list.push(cat.name);
+      }
+    });
+    return list;
+  }, [categories, defaultCategories]);
+
+  // Combine custom DB subcategories with comprehensive system-wide default subcategories
+  const allSubcategories = useMemo(() => {
+    const list = [...subcategories];
+    
+    // Add default subcategories for our standard categories
+    Object.entries(DEFAULT_SUBCATEGORIES_BY_CAT).forEach(([catName, subNames]) => {
+      subNames.forEach((name, subIdx) => {
+        const alreadyExists = list.some(
+          s => s.categoryName.toLowerCase() === catName.toLowerCase() &&
+               s.name.toLowerCase() === name.toLowerCase()
+        );
+        if (!alreadyExists) {
+          list.push({
+            id: `default-sub-${catName}-${subIdx}`,
+            categoryName: catName,
+            name
+          });
+        }
+      });
+    });
+
+    // To ensure no category is ever completely empty, add a default "General" subcategory 
+    // for any category currently represented in allCategoriesList that doesn't have any subcategories.
+    allCategoriesList.forEach(catName => {
+      const hasAny = list.some(s => s.categoryName.toLowerCase() === catName.toLowerCase());
+      if (!hasAny) {
+        list.push({
+          id: `default-sub-general-${catName}`,
+          categoryName: catName,
+          name: "General"
+        });
+      }
+    });
+
+    return list;
+  }, [subcategories, allCategoriesList]);
+
   // Filter subcategories matching selected Category and sort them based on formSubcatSort state
   const filteredSubcategories = useMemo(() => {
-    const list = subcategories.filter(sub => sub.categoryName.toLowerCase() === category.toLowerCase());
+    const list = allSubcategories.filter(sub => sub.categoryName.toLowerCase() === category.toLowerCase());
     return [...list].sort((a, b) => {
       return formSubcatSort === "asc"
         ? a.name.localeCompare(b.name)
         : b.name.localeCompare(a.name);
     });
-  }, [subcategories, category, formSubcatSort]);
+  }, [allSubcategories, category, formSubcatSort]);
 
   // Sync subcategory on category change - always default to empty choice to prompt explicit selection
   useEffect(() => {
@@ -91,7 +166,7 @@ export default function ExpensesView({
   const handleAddSub = () => {
     const trimmed = newSubcategoryName.trim();
     if (!trimmed) return;
-    const isDuplicate = subcategories.some(
+    const isDuplicate = allSubcategories.some(
       s => s.categoryName.toLowerCase() === manageSubcatCategory.toLowerCase() &&
            s.name.toLowerCase() === trimmed.toLowerCase()
     );
@@ -120,10 +195,17 @@ export default function ExpensesView({
   // Main UI / Filter states
   const [searchQuery, setSearchQuery] = useState("");
   const [filterCategory, setFilterCategory] = useState("All");
+  const [filterSubcategory, setFilterSubcategory] = useState("All");
+  const [filterPaidTo, setFilterPaidTo] = useState("All");
   const [filterPaymentMode, setFilterPaymentMode] = useState("All");
   const [filterTimeframe, setFilterTimeframe] = useState<"all" | "today" | "week" | "month" | "year" | "custom">("all");
   const [customStartDate, setCustomStartDate] = useState("");
   const [customEndDate, setCustomEndDate] = useState("");
+
+  // Reset subcategory filter when category filter changes
+  useEffect(() => {
+    setFilterSubcategory("All");
+  }, [filterCategory]);
 
   // Edit Expense modal state
   const [editingExpense, setEditingExpense] = useState<ExpenseRecord | null>(null);
@@ -147,31 +229,6 @@ export default function ExpensesView({
   });
   const [isImportingProgress, setIsImportingProgress] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Default hardcoded categories for backup, combined with Firestore-saved custom categories
-  const defaultCategories = useMemo(() => [
-    "Home",
-    "Soil & growing medium",
-    "Labour wages",
-    "Electricity",
-    "Fertilizers & pesticides",
-    "Pots & bags",
-    "Plant maintenance",
-    "Transportation",
-    "Rent",
-    "Miscellaneous"
-  ], []);
-
-  // Merge default categories with custom database categories, unique by name
-  const allCategoriesList = useMemo(() => {
-    const list = [...defaultCategories];
-    categories.forEach(cat => {
-      if (cat.name && !list.some(item => item.toLowerCase() === cat.name.toLowerCase())) {
-        list.push(cat.name);
-      }
-    });
-    return list;
-  }, [categories, defaultCategories]);
 
   // Handle addition of custom category
   const handleAddNewCategorySubmit = (e: React.FormEvent) => {
@@ -688,6 +745,29 @@ export default function ExpensesView({
     return { spentToday, spentWeek, spentMonth, spentYear };
   }, [expenses]);
 
+  // Unique subcategories for the filter dropdown based on selected category (if not 'All')
+  const uniqueSubcategoriesForFilter = useMemo(() => {
+    const fromDefs = allSubcategories;
+    const filteredDefs = filterCategory !== "All"
+      ? fromDefs.filter(s => s.categoryName.toLowerCase() === filterCategory.toLowerCase()).map(s => s.name)
+      : fromDefs.map(s => s.name);
+      
+    const fromExpenses = expenses
+      .filter(e => filterCategory === "All" || e.category.toLowerCase() === filterCategory.toLowerCase())
+      .map(e => e.subcategory)
+      .filter(Boolean);
+
+    return Array.from(new Set([...filteredDefs, ...fromExpenses])).sort();
+  }, [allSubcategories, expenses, filterCategory]);
+
+  // Unique Paid To (Person/Vendor) names from all expenses for suggestion and filtering
+  const uniquePaidToNames = useMemo(() => {
+    const names = expenses
+      .map(e => e.paidTo?.trim())
+      .filter(Boolean);
+    return Array.from(new Set(names)).sort((a, b) => a.localeCompare(b));
+  }, [expenses]);
+
   // Compute filtered expenses, sorted by date descending (and then createdAt secondary)
   const filteredExpenses = useMemo(() => {
     let list = [...expenses];
@@ -705,6 +785,16 @@ export default function ExpensesView({
     // Category Filter
     if (filterCategory !== "All") {
       list = list.filter(item => item.category === filterCategory);
+    }
+
+    // Subcategory Filter
+    if (filterSubcategory !== "All") {
+      list = list.filter(item => item.subcategory === filterSubcategory);
+    }
+
+    // Paid To (Person/Vendor) Filter
+    if (filterPaidTo !== "All") {
+      list = list.filter(item => item.paidTo === filterPaidTo);
     }
 
     // Payment Mode Filter
@@ -776,9 +866,9 @@ export default function ExpensesView({
   // Compute subcategories matching the editing expense category (alphabetized A-Z)
   const editingCategorySubcategories = useMemo(() => {
     if (!editingExpense) return [];
-    const filtered = subcategories.filter(sub => sub.categoryName.toLowerCase() === editingExpense.category.toLowerCase());
+    const filtered = allSubcategories.filter(sub => sub.categoryName.toLowerCase() === editingExpense.category.toLowerCase());
     return [...filtered].sort((a, b) => a.name.localeCompare(b.name));
-  }, [editingExpense, subcategories]);
+  }, [editingExpense, allSubcategories]);
 
   // Group and calculate detailed subcategory breakdowns for expanded category view
   const subcategoryBreakdowns = useMemo(() => {
@@ -1040,25 +1130,34 @@ export default function ExpensesView({
                             Subcategories of "{manageSubcatCategory}"
                           </label>
                           
-                          {subcategories.filter(s => s.categoryName === manageSubcatCategory).length === 0 ? (
+                          {allSubcategories.filter(s => s.categoryName.toLowerCase() === manageSubcatCategory.toLowerCase()).length === 0 ? (
                             <p className="text-xs text-stone-400 italic">No subcategories defined yet.</p>
                           ) : (
                             <div className="max-h-36 overflow-y-auto space-y-1 pr-1 border border-stone-200/60 rounded-lg p-2 bg-white/70">
-                              {subcategories
-                                .filter(s => s.categoryName === manageSubcatCategory)
-                                .map((sub) => (
-                                  <div key={sub.id} className="flex justify-between items-center bg-stone-100/50 hover:bg-stone-100 rounded-md py-1 px-2.5 text-xs font-mono">
-                                    <span>{sub.name}</span>
-                                    <button
-                                      type="button"
-                                      onClick={() => onDeleteSubcategory(sub.id)}
-                                      className="text-red-500 hover:text-red-700 p-1 rounded-full transition cursor-pointer"
-                                      title="Delete subcategory"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                ))}
+                              {allSubcategories
+                                .filter(s => s.categoryName.toLowerCase() === manageSubcatCategory.toLowerCase())
+                                .map((sub) => {
+                                  const isDefault = sub.id.startsWith("default-sub-");
+                                  return (
+                                    <div key={sub.id} className="flex justify-between items-center bg-stone-100/50 hover:bg-stone-100 rounded-md py-1 px-2.5 text-xs font-mono">
+                                      <span>{sub.name}</span>
+                                      {isDefault ? (
+                                        <span className="text-[8px] font-sans font-bold text-stone-400 bg-stone-200/50 px-1.5 py-0.5 rounded uppercase">
+                                          Default
+                                        </span>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => onDeleteSubcategory(sub.id)}
+                                          className="text-red-500 hover:text-red-700 p-1 rounded-full transition cursor-pointer"
+                                          title="Delete subcategory"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })}
                             </div>
                           )}
                         </div>
@@ -1242,6 +1341,7 @@ export default function ExpensesView({
                             <User className="absolute left-3 top-3 h-4 w-4 text-editorial-primary/40" />
                             <input
                               type="text"
+                              list="payees-datalist"
                               placeholder="e.g. Gowthami Soils Wholesale"
                               value={paidTo}
                               onChange={(e) => setPaidTo(e.target.value)}
@@ -1255,12 +1355,12 @@ export default function ExpensesView({
                       {/* Row 4: Description */}
                       <div className="space-y-1.5">
                         <label className="text-[10px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">Description / Ledger Notes</label>
-                        <input
-                          type="text"
-                          placeholder="e.g. Bought 15 cubic meters Red soil mix"
+                        <textarea
+                          placeholder="e.g. Bought 15 cubic meters Red soil mix. Split between growing block A & block B."
                           value={description}
                           onChange={(e) => setDescription(e.target.value)}
-                          className="w-full text-xs font-mono bg-editorial-bg border border-editorial-primary/10 rounded-lg p-3 text-editorial-dark focus:border-editorial-primary/30 focus:outline-none focus:bg-white"
+                          rows={3}
+                          className="w-full text-xs font-mono bg-editorial-bg border border-editorial-primary/10 rounded-lg p-3 text-editorial-dark focus:border-editorial-primary/30 focus:outline-none focus:bg-white resize-y"
                         />
                       </div>
 
@@ -1703,6 +1803,36 @@ export default function ExpensesView({
               </select>
             </div>
 
+            {/* Subcategory dropdown filter */}
+            <div className="flex items-center gap-2">
+              <Layers className="w-3.5 h-3.5 text-stone-500 shrink-0" />
+              <select
+                value={filterSubcategory}
+                onChange={(e) => setFilterSubcategory(e.target.value)}
+                className="text-xs font-mono bg-white border border-editorial-primary/10 rounded-lg p-2.5 outline-none font-semibold text-editorial-dark"
+              >
+                <option value="All">All Subcategories</option>
+                {uniqueSubcategoriesForFilter.map(name => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Paid To / Person dropdown filter */}
+            <div className="flex items-center gap-2">
+              <User className="w-3.5 h-3.5 text-stone-500 shrink-0" />
+              <select
+                value={filterPaidTo}
+                onChange={(e) => setFilterPaidTo(e.target.value)}
+                className="text-xs font-mono bg-white border border-editorial-primary/10 rounded-lg p-2.5 outline-none font-semibold text-editorial-dark"
+              >
+                <option value="All">All Paid To (People)</option>
+                {uniquePaidToNames.map(name => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+              </select>
+            </div>
+
             {/* Mode dropdown filter */}
             <div className="flex items-center gap-2">
               <CreditCard className="w-3.5 h-3.5 text-stone-500 shrink-0" />
@@ -2027,6 +2157,7 @@ export default function ExpensesView({
                   <label className="text-[10px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">Paid To</label>
                   <input
                     type="text"
+                    list="payees-datalist"
                     value={editingExpense.paidTo}
                     onChange={(e) => setEditingExpense({ ...editingExpense, paidTo: e.target.value })}
                     className="w-full text-xs font-mono bg-stone-50 border border-editorial-primary/10 rounded-lg p-3 text-editorial-dark focus:outline-none focus:bg-white"
@@ -2038,11 +2169,11 @@ export default function ExpensesView({
               {/* Description */}
               <div className="space-y-1">
                 <label className="text-[10px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">Description Details</label>
-                <input
-                  type="text"
+                <textarea
                   value={editingExpense.description}
                   onChange={(e) => setEditingExpense({ ...editingExpense, description: e.target.value })}
-                  className="w-full text-xs font-mono bg-stone-50 border border-editorial-primary/10 rounded-lg p-3 text-editorial-dark focus:outline-none"
+                  rows={3}
+                  className="w-full text-xs font-mono bg-stone-50 border border-editorial-primary/10 rounded-lg p-3 text-editorial-dark focus:outline-none focus:bg-white resize-y"
                 />
               </div>
 
@@ -2065,6 +2196,13 @@ export default function ExpensesView({
           </div>
         </div>
       )}
+
+      {/* Dynamic datalist for payee/person autocomplete suggestion */}
+      <datalist id="payees-datalist">
+        {uniquePaidToNames.map(name => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
 
     </div>
   );

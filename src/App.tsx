@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { InventoryItem, PurchaseRecord, SalesRecord, NurseryUser, ExpenseRecord, ExpenseCategory, ExpenseSubcategory } from "./types";
-import { INITIAL_INVENTORY, INITIAL_PURCHASES, INITIAL_SALES } from "./sampleData";
+import { INITIAL_INVENTORY, INITIAL_PURCHASES, INITIAL_SALES, INITIAL_EXPENSES } from "./sampleData";
 import { motion, AnimatePresence } from "motion/react";
 import { fetchCollection, saveItem, removeItem, clearCollection, subscribeCollection } from "./lib/firebase";
 
@@ -12,6 +12,7 @@ import SalesView from "./components/SalesView";
 import ExpensesView from "./components/ExpensesView";
 import SignInView from "./components/SignInView";
 import BrandingModal from "./components/BrandingModal";
+import NeonPlantLogo from "./components/NeonPlantLogo";
 
 // Icons
 import { Sprout, LayoutDashboard, Trees, ShoppingCart, ShoppingBag, Leaf, HelpCircle, HardDrive, LogOut, User, AlertTriangle, Landmark } from "lucide-react";
@@ -42,6 +43,14 @@ export default function App() {
 
   // Navigation tab tracker
   const [activeTab, setActiveTab ] = useState<"dashboard" | "inventory" | "purchase" | "sales" | "expenses">("dashboard");
+
+  // Prefilled purchase state for seamless cross-tab operations
+  const [prefilledPurchase, setPrefilledPurchase] = useState<{ plantName: string; plantSize: string } | null>(null);
+
+  const handleRestockTrigger = (plantName: string, plantSize: string) => {
+    setPrefilledPurchase({ plantName, plantSize });
+    setActiveTab("purchase");
+  };
 
   // Inactivity Security Constants
   const INACTIVITY_TIMEOUT_MS = 60 * 60 * 1000; // 1 hour (configurable constant)
@@ -118,13 +127,14 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    // 0. Purity system upgrade - safe cleanup of old sandboxed database entries
-    const isPurityCleared = localStorage.getItem("devakusuma_purity_v1");
+    // 0. Purity system upgrade - safe cleanup of old sandboxed database entries to load mock datasets
+    const isPurityCleared = localStorage.getItem("devakusuma_purity_v2");
     if (!isPurityCleared) {
       localStorage.removeItem("devakusuma_inventory");
       localStorage.removeItem("devakusuma_purchases");
       localStorage.removeItem("devakusuma_sales");
-      localStorage.setItem("devakusuma_purity_v1", "true");
+      localStorage.removeItem("devakusuma_expenses");
+      localStorage.setItem("devakusuma_purity_v2", "true");
     }
 
     // 0.25 Inactivity dynamic session check on app load
@@ -194,8 +204,8 @@ export default function App() {
     if (localExp) {
       setExpenses(JSON.parse(localExp));
     } else {
-      setExpenses([]);
-      localStorage.setItem("devakusuma_expenses", JSON.stringify([]));
+      setExpenses(INITIAL_EXPENSES);
+      localStorage.setItem("devakusuma_expenses", JSON.stringify(INITIAL_EXPENSES));
     }
 
     const localCat = localStorage.getItem("devakusuma_categories");
@@ -946,9 +956,16 @@ export default function App() {
     setInventory(INITIAL_INVENTORY);
     setPurchases(INITIAL_PURCHASES);
     setSales(INITIAL_SALES);
-    setExpenses([]);
+    setExpenses(INITIAL_EXPENSES);
     setCategories([]);
     setSubcategories([]);
+    
+    // Also save the resets to localStorage so they are persisted immediately
+    localStorage.setItem("devakusuma_inventory", JSON.stringify(INITIAL_INVENTORY));
+    localStorage.setItem("devakusuma_purchases", JSON.stringify(INITIAL_PURCHASES));
+    localStorage.setItem("devakusuma_sales", JSON.stringify(INITIAL_SALES));
+    localStorage.setItem("devakusuma_expenses", JSON.stringify(INITIAL_EXPENSES));
+    
     setShowResetModal(false);
   };
 
@@ -995,15 +1012,13 @@ export default function App() {
               }}
               className="relative flex flex-col items-center justify-center w-36 h-36 border border-[#4A5D4E]/40 rounded-full bg-[#111A13]/90 shadow-2xl backdrop-blur-sm p-4 overflow-hidden"
             >
-              <motion.img 
-                src={appLogo} 
-                alt="Devakusuma Logo" 
-                className="w-24 h-24 object-contain" 
-                referrerPolicy="no-referrer"
+              <motion.div
                 initial={{ scale: 0, rotate: -15 }}
                 animate={{ scale: 1, rotate: 0 }}
                 transition={{ delay: 0.35, duration: 0.8, ease: "easeOut" }}
-              />
+              >
+                <NeonPlantLogo className="w-24 h-24" />
+              </motion.div>
             </motion.div>
           </div>
 
@@ -1113,9 +1128,9 @@ export default function App() {
             <div 
               className="relative group cursor-pointer" 
               onClick={() => setShowBrandingModal(true)}
-              title="Click to edit App Logo & member display pictures"
+              title="Click to edit member display pictures"
             >
-              <img src={appLogo} alt="Devakusuma Logo" className="w-10 h-10 md:w-14 md:h-14 object-contain transition-all group-hover:scale-105 group-hover:brightness-95" referrerPolicy="no-referrer" />
+              <NeonPlantLogo className="w-10 h-10 md:w-14 md:h-14 transition-all group-hover:scale-105 group-hover:brightness-95" />
               <div className="absolute -bottom-1 -right-1 bg-editorial-primary text-white p-1 rounded-full shadow-xs opacity-80 group-hover:opacity-100 transition-opacity">
                 <svg xmlns="http://www.w3.org/2000/svg" className="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
@@ -1123,7 +1138,7 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <img src={appLogo} alt="Devakusuma Logo" className="w-10 h-10 md:w-14 md:h-14 object-contain" referrerPolicy="no-referrer" />
+            <NeonPlantLogo className="w-10 h-10 md:w-14 md:h-14" />
           )}
           <div>
             <span className="text-sm md:text-2xl font-bold tracking-tight text-editorial-dark font-serif italic">Devakusuma Nursery Gardens</span>
@@ -1295,6 +1310,7 @@ export default function App() {
             onDeletePlant={handleDeletePlant}
             onMassDeletePlants={handleMassDeletePlants}
             isReadOnly={isReadOnly}
+            onRestockTrigger={handleRestockTrigger}
           />
         )}
 
@@ -1306,6 +1322,8 @@ export default function App() {
             onDeletePurchase={handleDeletePurchase}
             onUpdatePurchase={handleUpdatePurchase}
             isReadOnly={isReadOnly}
+            prefilledPurchase={prefilledPurchase}
+            onClearPrefilled={() => setPrefilledPurchase(null)}
           />
         )}
 

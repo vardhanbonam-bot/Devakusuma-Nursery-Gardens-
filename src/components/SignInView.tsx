@@ -3,6 +3,7 @@ import { NurseryUser } from "../types";
 import { Sprout, UserPlus, Trash2, KeyRound, ArrowLeft, ArrowRight, UserCircle2 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { fetchCollection, saveItem, removeItem } from "../lib/firebase";
+import NeonPlantLogo from "./NeonPlantLogo";
 
 interface SignInViewProps {
   onSignInSuccess: (user: NurseryUser) => void;
@@ -243,7 +244,7 @@ export default function SignInView({ onSignInSuccess }: SignInViewProps) {
       
       {/* Top Brand Header */}
       <header className="max-w-md w-full mx-auto text-center pt-8 md:pt-12">
-        <img src="/logo.svg" alt="Devakusuma Logo" className="w-20 h-20 mx-auto mb-4 object-contain" referrerPolicy="no-referrer" />
+        <NeonPlantLogo className="w-20 h-20 mx-auto mb-4" />
         <h1 className="text-3xl md:text-4xl font-serif italic text-editorial-dark font-bold tracking-tight">
           Devakusuma Nursery
         </h1>
