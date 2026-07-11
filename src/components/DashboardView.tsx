@@ -698,7 +698,7 @@ export default function DashboardView({
               </div>
 
               {/* Responsive Columns Container */}
-              <div className="h-56 relative z-10 flex items-end justify-between gap-3 pt-2 pl-14">
+              <div className="h-56 relative z-10 flex items-end justify-between gap-1 sm:gap-2 lg:gap-3 pt-2 pl-10 sm:pl-12 md:pl-14 w-full overflow-hidden">
                 {monthNames.map((name, idx) => {
                   const salesVal = monthlyTotals[idx];
                   const purchaseVal = monthlyPurchases[idx];
@@ -724,15 +724,15 @@ export default function DashboardView({
                     >
                       {/* Interactive click indicator highlight */}
                       {isSelected && (
-                        <div className="absolute -inset-x-1.5 -top-2 -bottom-2 bg-stone-100/60 rounded-xl border border-editorial-primary/15 -z-10 pointer-events-none shadow-xs" />
+                        <div className="absolute -inset-x-1 -top-2 -bottom-2 bg-stone-100/60 rounded-xl border border-editorial-primary/15 -z-10 pointer-events-none shadow-xs" />
                       )}
 
                       {/* Grouped Columns Side-By-Side */}
-                      <div className="w-full flex items-end justify-center gap-1.5 h-full max-w-[60px]">
+                      <div className="w-full flex items-end justify-center gap-0.5 sm:gap-1 flex-1 max-w-[60px]">
                         {showSalesSeries && (
                           <div
                             style={{ height: `${Math.max(hSales, salesVal > 0 ? 3 : 0)}%` }}
-                            className={`w-3 md:w-3.5 rounded-t-lg transition-all duration-300 cursor-pointer bg-gradient-to-t ${
+                            className={`w-1 sm:w-2 lg:w-2.5 xl:w-3 rounded-t-xs sm:rounded-t-md transition-all duration-300 cursor-pointer bg-gradient-to-t ${
                               isHovered 
                                 ? "from-emerald-500 to-teal-300 shadow-[0_0_12px_rgba(16,185,129,0.5)] scale-x-110" 
                                 : "from-emerald-600 to-teal-400/90 shadow-[0_2px_6px_rgba(16,185,129,0.15)]"
@@ -743,7 +743,7 @@ export default function DashboardView({
                         {showPurchasesSeries && (
                           <div
                             style={{ height: `${Math.max(hPurchases, purchaseVal > 0 ? 3 : 0)}%` }}
-                            className={`w-3 md:w-3.5 rounded-t-lg transition-all duration-300 cursor-pointer bg-gradient-to-t ${
+                            className={`w-1 sm:w-2 lg:w-2.5 xl:w-3 rounded-t-xs sm:rounded-t-md transition-all duration-300 cursor-pointer bg-gradient-to-t ${
                               isHovered 
                                 ? "from-amber-500 to-orange-300 shadow-[0_0_12px_rgba(245,158,11,0.5)] scale-x-110" 
                                 : "from-amber-600 to-orange-400/90 shadow-[0_2px_6px_rgba(245,158,11,0.15)]"
@@ -754,7 +754,7 @@ export default function DashboardView({
                         {showExpensesSeries && (
                           <div
                             style={{ height: `${Math.max(hExpenses, expenseVal > 0 ? 3 : 0)}%` }}
-                            className={`w-3 md:w-3.5 rounded-t-lg transition-all duration-300 cursor-pointer bg-gradient-to-t ${
+                            className={`w-1 sm:w-2 lg:w-2.5 xl:w-3 rounded-t-xs sm:rounded-t-md transition-all duration-300 cursor-pointer bg-gradient-to-t ${
                               isHovered 
                                 ? "from-rose-500 to-pink-300 shadow-[0_0_12px_rgba(244,63,94,0.5)] scale-x-110" 
                                 : "from-rose-600 to-pink-400/90 shadow-[0_2px_6px_rgba(244,63,94,0.15)]"
@@ -765,7 +765,7 @@ export default function DashboardView({
                       </div>
 
                       {/* Month Label */}
-                      <span className={`text-[10px] font-mono mt-3.5 select-none transition-colors duration-150 ${
+                      <span className={`text-[8px] sm:text-[10px] font-mono mt-2.5 select-none transition-colors duration-150 shrink-0 ${
                         isHovered || isSelected ? "text-editorial-dark font-extrabold" : "text-stone-400"
                       }`}>
                         {name}
