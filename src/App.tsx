@@ -11,7 +11,6 @@ import InventoryView from "./components/InventoryView";
 import PurchaseView from "./components/PurchaseView";
 import SalesView from "./components/SalesView";
 import ExpensesView from "./components/ExpensesView";
-import SettingsView from "./components/SettingsView";
 import SignInView from "./components/SignInView";
 import BrandingModal from "./components/BrandingModal";
 import NeonPlantLogo from "./components/NeonPlantLogo";
@@ -46,7 +45,7 @@ export default function App() {
   const [showBrandingModal, setShowBrandingModal] = useState(false);
 
   // Navigation tab tracker
-  const [activeTab, setActiveTab ] = useState<"dashboard" | "inventory" | "purchase" | "sales" | "expenses" | "settings">("dashboard");
+  const [activeTab, setActiveTab ] = useState<"dashboard" | "inventory" | "purchase" | "sales" | "expenses">("dashboard");
 
   // Prefilled purchase state for seamless cross-tab operations
   const [prefilledPurchase, setPrefilledPurchase] = useState<{ plantName: string; plantSize: string } | null>(null);
@@ -1213,17 +1212,6 @@ export default function App() {
               {t("expenses")}
             </button>
 
-            <button
-              id="tab-settings"
-              onClick={() => setActiveTab("settings")}
-              className={`px-4 md:px-5 py-2 rounded-full text-xs font-sans uppercase tracking-widest font-bold transition-colors ${
-                activeTab === "settings"
-                  ? "bg-editorial-primary text-white"
-                  : "text-editorial-text hover:bg-editorial-primary/10"
-              }`}
-            >
-              {t("settings")}
-            </button>
           </div>
 
           <div className="h-6 w-[1px] bg-editorial-primary/20" />
@@ -1231,12 +1219,10 @@ export default function App() {
           {/* Operator Badge and Sign-Out in Header */}
           <div className="flex items-center gap-3">
             <div 
-              className={`w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold font-sans shadow-xs shrink-0 select-none overflow-hidden ${
-                canEditBranding ? "cursor-pointer hover:ring-2 hover:ring-editorial-primary/45 transition-all" : ""
-              }`} 
+              className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold font-sans shadow-xs shrink-0 select-none overflow-hidden cursor-pointer hover:ring-2 hover:ring-editorial-primary/45 transition-all"
               style={{ backgroundColor: currentUser.avatarImage ? undefined : currentUser.avatarColor }}
-              title={`${currentUser.username} (${currentUser.role}) - Click to customize`}
-              onClick={canEditBranding ? () => setShowBrandingModal(true) : undefined}
+              title={`${currentUser.username} (${currentUser.role}) - Click for Profile & Settings`}
+              onClick={() => setShowBrandingModal(true)}
             >
               {currentUser.avatarImage ? (
                 <img src={currentUser.avatarImage} alt={currentUser.username} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
@@ -1252,16 +1238,14 @@ export default function App() {
                 {currentUser.role}
               </span>
             </div>
-            {canEditBranding && (
-              <button
-                type="button"
-                onClick={() => setShowBrandingModal(true)}
-                className="p-1.5 rounded-lg border border-editorial-primary/15 hover:border-editorial-primary hover:bg-stone-50 text-editorial-primary/70 transition cursor-pointer"
-                title="Edit Logo & Display Pictures"
-              >
-                <User className="w-3.5 h-3.5 text-editorial-primary" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setShowBrandingModal(true)}
+              className="p-1.5 rounded-lg border border-editorial-primary/15 hover:border-editorial-primary hover:bg-stone-50 text-editorial-primary/70 transition cursor-pointer"
+              title="Profile & Settings"
+            >
+              <User className="w-3.5 h-3.5 text-editorial-primary" />
+            </button>
             <button
                type="button"
                id="desktop-sign-out-btn"
@@ -1277,12 +1261,10 @@ export default function App() {
          {/* Mobile logout/user indicator */}
          <div className="flex md:hidden items-center gap-2">
            <div 
-             className={`w-7 h-7 rounded-full flex items-center justify-center text-white text-[10px] font-bold font-sans shadow-xs shrink-0 select-none overflow-hidden ${
-               canEditBranding ? "cursor-pointer ring-1 ring-editorial-primary/10 hover:ring-2 hover:ring-editorial-primary/40 transition-all" : ""
-             }`} 
+             className="w-7 h-7 rounded-full flex items-center justify-center text-white text-[10px] font-bold font-sans shadow-xs shrink-0 select-none overflow-hidden cursor-pointer ring-1 ring-editorial-primary/10 hover:ring-2 hover:ring-editorial-primary/40 transition-all"
              style={{ backgroundColor: currentUser.avatarImage ? undefined : currentUser.avatarColor }}
-             title={`${currentUser.username} - Tap to customize`}
-             onClick={canEditBranding ? () => setShowBrandingModal(true) : undefined}
+             title={`${currentUser.username} - Tap for Profile & Settings`}
+             onClick={() => setShowBrandingModal(true)}
            >
              {currentUser.avatarImage ? (
                <img src={currentUser.avatarImage} alt={currentUser.username} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
@@ -1369,15 +1351,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === "settings" && (
-          <SettingsView
-            currentUser={currentUser}
-            usersList={usersList}
-            onResetData={handleResetData}
-            isReadOnly={isReadOnly}
-            canEditBranding={canEditBranding}
-          />
-        )}
+
       </main>
 
       {/* Editorial Footer */}
@@ -1475,19 +1449,6 @@ export default function App() {
         >
           <Landmark className="w-5 h-5 mb-0.5" />
           <span className="text-[9px] font-sans uppercase tracking-wider font-semibold">{t("expenses")}</span>
-        </button>
-
-        <button
-          id="mobile-tab-settings"
-          onClick={() => setActiveTab("settings")}
-          className={`flex flex-col items-center justify-center flex-1 py-1 text-center transition-colors cursor-pointer ${
-            activeTab === "settings"
-              ? "text-editorial-primary font-bold"
-              : "text-editorial-text/50 font-medium"
-          }`}
-        >
-          <Settings className="w-5 h-5 mb-0.5" />
-          <span className="text-[9px] font-sans uppercase tracking-wider font-semibold">{t("settings")}</span>
         </button>
       </div>
 
@@ -1587,6 +1548,8 @@ export default function App() {
             currentUser={currentUser}
             usersList={usersList}
             appLogo={appLogo}
+            onResetData={handleResetData}
+            isReadOnly={isReadOnly}
           />
         )}
       </AnimatePresence>

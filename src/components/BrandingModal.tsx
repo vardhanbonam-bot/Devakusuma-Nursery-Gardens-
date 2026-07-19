@@ -1,8 +1,9 @@
 import React, { useState, useRef } from "react";
 import { NurseryUser } from "../types";
-import { X, Upload, Check, RefreshCw, AlertCircle, Image as ImageIcon, Trash2 } from "lucide-react";
+import { X, Upload, Check, RefreshCw, AlertCircle, Image as ImageIcon, Trash2, Globe, Shield, RotateCcw, Sliders } from "lucide-react";
 import { motion } from "motion/react";
 import { saveItem } from "../lib/firebase";
+import { useLanguage } from "../lib/LanguageContext";
 import NeonPlantLogo from "./NeonPlantLogo";
 
 interface BrandingModalProps {
@@ -11,6 +12,8 @@ interface BrandingModalProps {
   currentUser: NurseryUser;
   usersList: NurseryUser[];
   appLogo: string;
+  onResetData: () => void;
+  isReadOnly: boolean;
 }
 
 // Inline image resizing helper using HTML5 Canvas to produce optimized, lightweight compressed base64 string
@@ -86,7 +89,10 @@ export default function BrandingModal({
   currentUser,
   usersList,
   appLogo,
+  onResetData,
+  isReadOnly,
 }: BrandingModalProps) {
+  const { language, setLanguage, t } = useLanguage();
   const [selectedUserForAvatar, setSelectedUserForAvatar] = useState<string>(currentUser.id);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
@@ -272,27 +278,34 @@ export default function BrandingModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-editorial-dark/60 backdrop-blur-xs select-none overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-editorial-dark/60 backdrop-blur-xs select-none overflow-y-auto" id="profile-settings-modal-overlay">
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 15 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 15 }}
-        className="w-full max-w-2xl bg-white border border-editorial-primary/15 rounded-3xl p-6 md:p-8 shadow-2xl relative my-8"
+        className="w-full max-w-4xl bg-white border border-editorial-primary/15 rounded-3xl p-6 md:p-8 shadow-2xl relative my-8"
+        id="profile-settings-modal-card"
       >
         {/* Header bar */}
         <div className="flex items-center justify-between border-b border-stone-100 pb-4 mb-6">
-          <div>
-            <h3 className="text-xl font-serif font-bold text-editorial-dark">
-              Nursery Branding & Display Settings
-            </h3>
-            <p className="text-xs text-stone-500 font-serif italic mt-0.5">
-              Authorized operators can customize the store logo and member pictures.
-            </p>
+          <div className="flex items-center gap-3">
+            <Sliders className="w-6 h-6 text-editorial-primary shrink-0 animate-pulse" />
+            <div>
+              <h3 className="text-xl font-serif font-bold text-editorial-dark">
+                {language === "en" ? "Profile & System Settings" : "ప్రొఫైల్ & సిస్టమ్ సెట్టింగులు"}
+              </h3>
+              <p className="text-xs text-stone-550 font-serif italic mt-0.5">
+                {language === "en" 
+                  ? "Configure your personal language preferences, manage member pictures, and access backup settings." 
+                  : "మీ వ్యక్తిగత భాషా ప్రాధాన్యతలను కాన్ఫిగర్ చేయండి, సభ్యుల చిత్రాలను నిర్వహించండి మరియు బ్యాకప్ సెట్టింగ్‌లను యాక్సెస్ చేయండి."}
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-full hover:bg-stone-100 text-stone-400 hover:text-stone-700 transition cursor-pointer"
+            id="close-profile-settings-btn"
           >
             <X className="w-5 h-5" />
           </button>
@@ -310,63 +323,162 @@ export default function BrandingModal({
             }`}
           >
             {feedbackMessage.type === "success" ? (
-              <Check className="w-4 h-4 shrink-0" />
+              <Check className="w-4 h-4 shrink-0 text-green-600" />
             ) : (
-              <AlertCircle className="w-4 h-4 shrink-0" />
+              <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
             )}
             <span>{feedbackMessage.text}</span>
           </motion.div>
         )}
 
-        {/* Dynamic Double Settings Row */}
+        {/* Double Column Settings Row */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-          {/* Logo Section */}
-          <div className="space-y-4">
-            <div className="border-b border-stone-100 pb-2">
-              <span className="text-xs font-sans uppercase tracking-widest font-extrabold text-editorial-primary">
-                1. Application Logo
-              </span>
-              <p className="text-[11px] text-stone-400 mt-0.5 leading-tight">
-                Branded Simple Neon Plant Sprout Logo is active across all system sessions.
+          
+          {/* LEFT COLUMN: Language Preference & System Info */}
+          <div className="space-y-6">
+            
+            {/* Language Switcher Section */}
+            <div className="bg-stone-50/50 border border-stone-200 rounded-2xl p-5 relative overflow-hidden">
+              <div className="flex items-center gap-2.5 mb-3 border-b border-stone-100 pb-2">
+                <Globe className="w-4 h-4 text-editorial-primary" />
+                <h4 className="text-sm font-sans uppercase tracking-widest font-extrabold text-editorial-primary">
+                  {t("selectLanguage")}
+                </h4>
+              </div>
+              
+              <p className="text-[11px] text-stone-500 font-serif italic mb-4 leading-relaxed">
+                {language === "en" 
+                  ? "Switch the entire workspace interface language instantly. This converts all titles, menus, forms, and buttons." 
+                  : "సిస్టమ్ మొత్తం ఇంటర్‌ఫేస్ భాషను తక్షణమే మార్చండి. ఇది అన్ని శీర్షికలు, మెనూలు, ఫారమ్‌లు మరియు బటన్‌లను మారుస్తుంది."}
               </p>
-            </div>
 
-            {/* Logo Preview box */}
-            <div className="flex items-center justify-center p-6 rounded-2xl bg-[#0C120E] border border-stone-800 min-h-[140px]">
-              <div className="text-center">
-                <NeonPlantLogo className="w-16 h-16 md:w-20 md:h-20 mx-auto" />
-                <span className="block text-[10px] text-emerald-400/80 font-mono mt-2 uppercase tracking-widest animate-pulse">
-                  Neon Plant Sprout Logo
+              <div className="grid grid-cols-2 gap-2">
+                {/* English Option */}
+                <button
+                  type="button"
+                  id="modal-lang-en-btn"
+                  onClick={() => {
+                    setLanguage("en");
+                    showFeedback("Language changed to English successfully!", "success");
+                  }}
+                  className={`flex items-center justify-between p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                    language === "en"
+                      ? "border-editorial-primary bg-editorial-primary/5 text-editorial-primary font-bold shadow-xs"
+                      : "border-stone-200 bg-white hover:bg-stone-50 text-stone-700 font-medium"
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-sans uppercase tracking-wider font-extrabold">EN</span>
+                    <span className="text-xs font-sans">{t("english")}</span>
+                  </div>
+                  {language === "en" && <Check className="w-3.5 h-3.5 text-editorial-primary shrink-0" />}
+                </button>
+
+                {/* Telugu Option */}
+                <button
+                  type="button"
+                  id="modal-lang-te-btn"
+                  onClick={() => {
+                    setLanguage("te");
+                    showFeedback("భాష విజయవంతంగా తెలుగులోకి మార్చబడింది!", "success");
+                  }}
+                  className={`flex items-center justify-between p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                    language === "te"
+                      ? "border-editorial-primary bg-editorial-primary/5 text-editorial-primary font-bold shadow-xs"
+                      : "border-stone-200 bg-white hover:bg-stone-50 text-stone-700 font-medium"
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-sans uppercase tracking-wider font-extrabold">TE</span>
+                    <span className="text-xs font-sans">{t("telugu")}</span>
+                  </div>
+                  {language === "te" && <Check className="w-3.5 h-3.5 text-editorial-primary shrink-0" />}
+                </button>
+              </div>
+
+              <div className="mt-4 pt-3 border-t border-stone-100 flex items-center justify-between text-[11px] font-serif italic text-stone-500">
+                <span>{t("currentLanguage")}:</span>
+                <span className="font-sans font-bold uppercase tracking-widest text-[#D4AF37] not-italic bg-editorial-primary/5 px-2.5 py-0.5 rounded-full">
+                  {language === "en" ? "English" : "తెలుగు (Telugu)"}
                 </span>
               </div>
             </div>
 
-            {/* Logo Description explaining lock to match custom neon system requirement */}
-            <div className="border border-stone-200 rounded-2xl p-4 bg-stone-50/50 text-[11px] text-stone-500 font-serif italic leading-relaxed text-center">
-              <p>
-                To preserve visual brand alignment with the simple neon design directive, the master logo upload has been locked. The elegant neon glowing botanical sprout is rendered dynamically on all screens.
-              </p>
+            {/* Neon Plant Sprout Logo Branding Display */}
+            <div className="bg-[#0C120E] border border-stone-850 rounded-2xl p-5 text-center text-white relative overflow-hidden">
+              <div className="absolute inset-0 bg-[radial-gradient(circle_at_bottom_left,rgba(34,197,94,0.06),transparent)] pointer-events-none" />
+              <div className="relative z-10 space-y-3">
+                <span className="text-[9px] uppercase font-sans tracking-[0.2em] text-[#a3b18a] font-extrabold block">
+                  {t("brandingTitle")}
+                </span>
+                <NeonPlantLogo className="w-12 h-12 mx-auto hover:scale-105 transition-transform" />
+                <div className="space-y-0.5">
+                  <span className="block font-serif text-sm font-bold italic text-emerald-400">
+                    Devakusuma Gardens
+                  </span>
+                  <span className="block text-[8px] font-mono tracking-widest text-white/40 uppercase">
+                    Simple Neon Sprout Active
+                  </span>
+                </div>
+                <p className="text-[10px] text-white/60 font-serif italic leading-relaxed text-left border-t border-white/5 pt-3">
+                  {t("systemBrandingText")}
+                </p>
+              </div>
             </div>
+
+            {/* Security / System Reset Backup Controls */}
+            {!isReadOnly && (
+              <div className="bg-stone-50 border border-stone-200 rounded-2xl p-5 relative overflow-hidden">
+                <div className="flex items-center gap-2 mb-2 border-b border-stone-100 pb-1.5">
+                  <Shield className="w-4 h-4 text-stone-550 shrink-0" />
+                  <h4 className="text-xs font-sans uppercase tracking-widest font-extrabold text-stone-650">
+                    {language === "en" ? "System Maintenance & Backup" : "సిస్టమ్ మెయింటెనెన్స్ & బ్యాకప్"}
+                  </h4>
+                </div>
+                
+                <p className="text-[11px] text-stone-550 font-serif italic mb-3.5 leading-relaxed">
+                  {language === "en"
+                    ? "As an authorized stalwart, you can restore original demonstration catalogs to clear all custom inputs."
+                    : "అధికారిక ఆపరేటర్గా, అన్ని అనుకూల ఇన్‌పుట్‌లను క్లియర్ చేయడానికి అసలు డెమో కాటలాగ్‌లను రీసెట్ చేయవచ్చు."}
+                </p>
+
+                <button
+                  type="button"
+                  id="reset-db-btn-settings"
+                  onClick={() => {
+                    onClose();
+                    onResetData();
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-red-650 hover:bg-red-750 text-white rounded-xl font-sans text-[10px] uppercase font-extrabold tracking-widest transition cursor-pointer shadow-xs"
+                  title="Restores original stock catalog for demo review"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{t("resetDemo")}</span>
+                </button>
+              </div>
+            )}
           </div>
 
-          {/* Member Profile Avatar Section */}
+          {/* RIGHT COLUMN: Member Display Pictures Avatar Manager */}
           <div className="space-y-4">
             <div className="border-b border-stone-100 pb-2">
-              <span className="text-xs font-sans uppercase tracking-widest font-extrabold text-editorial-primary">
-                2. Member Display Pictures
+              <span className="text-sm font-sans uppercase tracking-widest font-extrabold text-editorial-primary">
+                {t("memberDisplayPictures")}
               </span>
               <p className="text-[11px] text-stone-400 mt-0.5 leading-tight">
-                Select an operator account to assign, edit, or upload a real photo portrait.
+                {language === "en"
+                  ? "Select an operator account to assign, edit, or upload a real photo portrait."
+                  : "నిజమైన ఫోటో పోర్ట్రెయిట్‌ను కేటాయించడానికి లేదా అప్‌లోడ్ చేయడానికి ఒక ఆపరేటర్ ఖాతాను ఎంచుకోండి."}
               </p>
             </div>
 
             {/* Member operator selector */}
             <div>
               <label className="block text-[10px] uppercase tracking-wider font-sans font-bold text-stone-500 mb-1">
-                Select Operator Account:
+                {t("selectOperatorAccount")}
               </label>
               <select
-                className="w-full p-2 text-xs font-sans font-semibold rounded-xl border border-stone-200 bg-stone-50 focus:outline-none focus:border-editorial-primary transition"
+                className="w-full p-2.5 text-xs font-sans font-semibold rounded-xl border border-stone-200 bg-stone-50 focus:outline-none focus:border-editorial-primary transition"
                 value={selectedUserForAvatar}
                 onChange={(e) => setSelectedUserForAvatar(e.target.value)}
               >
@@ -379,10 +491,10 @@ export default function BrandingModal({
             </div>
 
             {/* Display Pic Preview box */}
-            <div className="flex items-center justify-center p-4 rounded-2xl bg-stone-50 border border-stone-100 min-h-[100px]">
+            <div className="flex items-center justify-center p-4 rounded-2xl bg-stone-50 border border-stone-100 min-h-[110px]">
               <div className="text-center flex flex-col items-center">
                 <div
-                  className="w-16 h-16 rounded-full flex items-center justify-center text-white text-lg font-bold font-sans overflow-hidden shadow-xs shrink-0 select-none"
+                  className="w-16 h-16 rounded-full flex items-center justify-center text-white text-lg font-bold font-sans overflow-hidden shadow-xs shrink-0 select-none ring-2 ring-editorial-primary/10"
                   style={{ backgroundColor: targetUser.avatarImage ? undefined : targetUser.avatarColor }}
                 >
                   {targetUser.avatarImage ? (
@@ -396,7 +508,7 @@ export default function BrandingModal({
                     targetUser.username.slice(0, 2).toUpperCase()
                   )}
                 </div>
-                <span className="block text-[10px] text-stone-450 font-mono mt-2 font-bold">
+                <span className="block text-[11px] text-stone-500 font-mono mt-2 font-bold">
                   {targetUser.username}
                 </span>
                 <span className="block text-[9px] uppercase tracking-wider text-stone-400 mt-0.5">
@@ -428,10 +540,10 @@ export default function BrandingModal({
               />
               <Upload className="w-6 h-6 text-stone-400 mx-auto mb-2" />
               <p className="text-xs font-sans font-bold text-editorial-dark">
-                Click or drag portrait photo
+                {t("clickOrDragPortrait")}
               </p>
               <p className="text-[10px] text-stone-400 mt-1">
-                PNG, JPG, or WebP (optimal square photo)
+                {t("safeLimits")}
               </p>
             </div>
 
@@ -440,27 +552,28 @@ export default function BrandingModal({
                 type="button"
                 disabled={isUploadingAvatar}
                 onClick={handleClearAvatar}
-                className="w-full py-2.5 rounded-xl border border-stone-200 hover:border-red-200 bg-white hover:bg-red-50 text-red-655 font-sans text-[10px] uppercase font-bold tracking-wider transition cursor-pointer flex items-center justify-center gap-1.5"
+                className="w-full py-2 bg-white border border-stone-200 hover:border-red-200 hover:bg-red-50 text-red-655 rounded-xl font-sans text-[10px] uppercase font-bold tracking-wider transition cursor-pointer flex items-center justify-center gap-1.5"
               >
                 {isUploadingAvatar ? (
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                 ) : (
                   <Trash2 className="w-3.5 h-3.5" />
                 )}
-                Clear portrait & fallback to color badge
+                <span>{t("clearPortrait")}</span>
               </button>
             )}
           </div>
+
         </div>
 
         {/* Modal controls */}
-        <div className="border-t border-stone-100 pt-5 mt-8 flex justify-end">
+        <div className="border-t border-stone-100 pt-5 mt-6 flex justify-end">
           <button
             type="button"
             onClick={onClose}
             className="px-6 py-2.5 bg-editorial-primary text-white hover:bg-editorial-dark rounded-xl font-sans text-xs uppercase font-extrabold tracking-widest transition cursor-pointer shadow-xs"
           >
-            Finished Editing
+            {t("finishedEditing")}
           </button>
         </div>
       </motion.div>
