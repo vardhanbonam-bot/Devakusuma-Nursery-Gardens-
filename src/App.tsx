@@ -13,11 +13,18 @@ import ExpensesView from "./components/ExpensesView";
 import SignInView from "./components/SignInView";
 import BrandingModal from "./components/BrandingModal";
 import NeonPlantLogo from "./components/NeonPlantLogo";
+import SettingsView from "./components/SettingsView";
+
+// Internationalization
+import { useLanguage } from "./i18n";
 
 // Icons
-import { Sprout, LayoutDashboard, Trees, ShoppingCart, ShoppingBag, Leaf, HelpCircle, HardDrive, LogOut, User, AlertTriangle, Landmark } from "lucide-react";
+import { Sprout, LayoutDashboard, Trees, ShoppingCart, ShoppingBag, Leaf, HelpCircle, HardDrive, LogOut, User, AlertTriangle, Landmark, Settings } from "lucide-react";
 
 export default function App() {
+  // Interface language / translation helper
+  const { t } = useLanguage();
+
   // Animation splash intro state
   const [showSplash, setShowSplash] = useState(true);
 
@@ -42,7 +49,7 @@ export default function App() {
   const [showBrandingModal, setShowBrandingModal] = useState(false);
 
   // Navigation tab tracker
-  const [activeTab, setActiveTab ] = useState<"dashboard" | "inventory" | "purchase" | "sales" | "expenses">("dashboard");
+  const [activeTab, setActiveTab ] = useState<"dashboard" | "inventory" | "purchase" | "sales" | "expenses" | "settings">("dashboard");
 
   // Prefilled purchase state for seamless cross-tab operations
   const [prefilledPurchase, setPrefilledPurchase] = useState<{ plantName: string; plantSize: string } | null>(null);
@@ -1142,7 +1149,7 @@ export default function App() {
           )}
           <div>
             <span className="text-sm md:text-2xl font-bold tracking-tight text-editorial-dark font-serif italic">Devakusuma Nursery Gardens</span>
-            <span className="text-[10px] font-sans uppercase tracking-widest text-editorial-primary/70 ml-2 font-medium">Farm OS</span>
+            <span className="text-[10px] font-sans uppercase tracking-widest text-editorial-primary/70 ml-2 font-medium">{t("app.tagline")}</span>
           </div>
         </div>
 
@@ -1158,7 +1165,7 @@ export default function App() {
                   : "text-editorial-text hover:bg-editorial-primary/10"
               }`}
             >
-              Dashboard
+              {t("nav.dashboard")}
             </button>
 
             <button
@@ -1170,7 +1177,7 @@ export default function App() {
                   : "text-editorial-text hover:bg-editorial-primary/10"
               }`}
             >
-              Inventory
+              {t("nav.inventory")}
             </button>
 
             <button
@@ -1182,7 +1189,7 @@ export default function App() {
                   : "text-editorial-text hover:bg-editorial-primary/10"
               }`}
             >
-              Purchase
+              {t("nav.purchase")}
             </button>
 
             <button
@@ -1194,7 +1201,7 @@ export default function App() {
                   : "text-editorial-text hover:bg-editorial-primary/10"
               }`}
             >
-              Sales
+              {t("nav.sales")}
             </button>
 
             <button
@@ -1206,7 +1213,19 @@ export default function App() {
                   : "text-editorial-text hover:bg-editorial-primary/10"
               }`}
             >
-              Expenses
+              {t("nav.expenses")}
+            </button>
+
+            <button
+              id="tab-settings"
+              onClick={() => setActiveTab("settings")}
+              className={`px-4 md:px-5 py-2 rounded-full text-xs font-sans uppercase tracking-widest font-bold transition-colors ${
+                activeTab === "settings"
+                  ? "bg-editorial-primary text-white"
+                  : "text-editorial-text hover:bg-editorial-primary/10"
+              }`}
+            >
+              {t("nav.settings")}
             </button>
           </div>
 
@@ -1352,6 +1371,8 @@ export default function App() {
             isReadOnly={isReadOnly}
           />
         )}
+
+        {activeTab === "settings" && <SettingsView />}
       </main>
 
       {/* Editorial Footer */}
@@ -1396,7 +1417,7 @@ export default function App() {
           }`}
         >
           <LayoutDashboard className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px] font-sans uppercase tracking-wider font-semibold">Dashboard</span>
+          <span className="text-[10px] font-sans uppercase tracking-wider font-semibold">{t("nav.dashboard")}</span>
         </button>
 
         <button
@@ -1409,7 +1430,7 @@ export default function App() {
           }`}
         >
           <Trees className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px] font-sans uppercase tracking-wider font-semibold">Inventory</span>
+          <span className="text-[10px] font-sans uppercase tracking-wider font-semibold">{t("nav.inventory")}</span>
         </button>
 
         <button
@@ -1422,7 +1443,7 @@ export default function App() {
           }`}
         >
           <ShoppingCart className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px] font-sans uppercase tracking-wider font-semibold">Purchase</span>
+          <span className="text-[10px] font-sans uppercase tracking-wider font-semibold">{t("nav.purchase")}</span>
         </button>
 
         <button
@@ -1435,7 +1456,7 @@ export default function App() {
           }`}
         >
           <ShoppingBag className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px] font-sans uppercase tracking-wider font-semibold">Sales</span>
+          <span className="text-[10px] font-sans uppercase tracking-wider font-semibold">{t("nav.sales")}</span>
         </button>
 
         <button
@@ -1448,7 +1469,20 @@ export default function App() {
           }`}
         >
           <Landmark className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px] font-sans uppercase tracking-wider font-semibold">Expenses</span>
+          <span className="text-[10px] font-sans uppercase tracking-wider font-semibold">{t("nav.expenses")}</span>
+        </button>
+
+        <button
+          id="mobile-tab-settings"
+          onClick={() => setActiveTab("settings")}
+          className={`flex flex-col items-center justify-center flex-1 py-1 text-center transition-colors cursor-pointer ${
+            activeTab === "settings"
+              ? "text-editorial-primary font-bold"
+              : "text-editorial-text/50 font-medium"
+          }`}
+        >
+          <Settings className="w-5 h-5 mb-0.5" />
+          <span className="text-[10px] font-sans uppercase tracking-wider font-semibold">{t("nav.settings")}</span>
         </button>
       </div>
 
