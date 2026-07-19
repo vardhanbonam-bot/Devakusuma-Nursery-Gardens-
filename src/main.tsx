@@ -1,6 +1,7 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import {LanguageProvider} from './i18n.tsx';
 import './index.css';
 
 // Force-clear cache storage and trigger a service worker update on version changes to guarantee live update rendering
@@ -51,6 +52,8 @@ if ('serviceWorker' in navigator) {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <LanguageProvider>
+      <App />
+    </LanguageProvider>
   </StrictMode>,
 );
