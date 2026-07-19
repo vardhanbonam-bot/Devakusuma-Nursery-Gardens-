@@ -1,9 +1,16 @@
 import React, { useState, useRef } from "react";
 import { NurseryUser } from "../types";
-import { X, Upload, Check, RefreshCw, AlertCircle, Image as ImageIcon, Trash2 } from "lucide-react";
+import { X, Upload, Check, RefreshCw, AlertCircle, Image as ImageIcon, Trash2, Languages } from "lucide-react";
 import { motion } from "motion/react";
 import { saveItem } from "../lib/firebase";
 import NeonPlantLogo from "./NeonPlantLogo";
+import { useLanguage, Language } from "../i18n";
+
+// Options rendered as selectable language cards, mirrors the Settings page picker
+const LANGUAGE_OPTIONS: { value: Language; labelKey: "settings.language.english" | "settings.language.telugu"; nativeKey: "settings.language.englishNative" | "settings.language.teluguNative"; code: string }[] = [
+  { value: "en", labelKey: "settings.language.english", nativeKey: "settings.language.englishNative", code: "EN" },
+  { value: "te", labelKey: "settings.language.telugu", nativeKey: "settings.language.teluguNative", code: "తె" },
+];
 
 interface BrandingModalProps {
   isOpen: boolean;
@@ -93,6 +100,7 @@ export default function BrandingModal({
   const [logoDragActive, setLogoDragActive] = useState(false);
   const [avatarDragActive, setAvatarDragActive] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
+  const { language, setLanguage, t } = useLanguage();
 
   const logoInputRef = useRef<HTMLInputElement>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
@@ -450,6 +458,59 @@ export default function BrandingModal({
                 Clear portrait & fallback to color badge
               </button>
             )}
+          </div>
+        </div>
+
+        {/* Language Section */}
+        <div className="border-t border-stone-100 pt-6 mt-8">
+          <div className="border-b border-stone-100 pb-2 mb-4 flex items-center gap-1.5">
+            <Languages className="w-3.5 h-3.5 text-editorial-primary" />
+            <span className="text-xs font-sans uppercase tracking-widest font-extrabold text-editorial-primary">
+              3. {t("settings.language.title")}
+            </span>
+          </div>
+          <p className="text-[11px] text-stone-400 mb-4 leading-tight">
+            {t("settings.language.description")}
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {LANGUAGE_OPTIONS.map((option) => {
+              const isActive = language === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => setLanguage(option.value)}
+                  aria-pressed={isActive}
+                  className={`relative flex items-center gap-3 p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                    isActive
+                      ? "border-editorial-primary bg-editorial-primary/5 ring-2 ring-editorial-primary/30"
+                      : "border-stone-200 bg-white hover:border-editorial-primary/40 hover:bg-stone-50"
+                  }`}
+                >
+                  <div
+                    className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold font-sans shrink-0 ${
+                      isActive ? "bg-editorial-primary text-white" : "bg-stone-100 text-stone-500"
+                    }`}
+                  >
+                    {option.code}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <span className="block text-xs font-sans font-bold text-editorial-dark leading-tight">
+                      {t(option.labelKey)}
+                    </span>
+                    <span className="block text-[11px] font-serif text-stone-500 mt-0.5">
+                      {t(option.nativeKey)}
+                    </span>
+                  </div>
+                  {isActive && (
+                    <span className="w-5 h-5 rounded-full bg-editorial-primary text-white flex items-center justify-center shrink-0">
+                      <Check className="w-3 h-3" />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
 
