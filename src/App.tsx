@@ -3,6 +3,7 @@ import { InventoryItem, PurchaseRecord, SalesRecord, NurseryUser, ExpenseRecord,
 import { INITIAL_INVENTORY, INITIAL_PURCHASES, INITIAL_SALES, INITIAL_EXPENSES } from "./sampleData";
 import { motion, AnimatePresence } from "motion/react";
 import { fetchCollection, saveItem, removeItem, clearCollection, subscribeCollection } from "./lib/firebase";
+import { useLanguage } from "./lib/LanguageContext";
 
 // Components
 import DashboardView from "./components/DashboardView";
@@ -10,14 +11,17 @@ import InventoryView from "./components/InventoryView";
 import PurchaseView from "./components/PurchaseView";
 import SalesView from "./components/SalesView";
 import ExpensesView from "./components/ExpensesView";
+import SettingsView from "./components/SettingsView";
 import SignInView from "./components/SignInView";
 import BrandingModal from "./components/BrandingModal";
 import NeonPlantLogo from "./components/NeonPlantLogo";
 
 // Icons
-import { Sprout, LayoutDashboard, Trees, ShoppingCart, ShoppingBag, Leaf, HelpCircle, HardDrive, LogOut, User, AlertTriangle, Landmark } from "lucide-react";
+import { Sprout, LayoutDashboard, Trees, ShoppingCart, ShoppingBag, Leaf, HelpCircle, HardDrive, LogOut, User, AlertTriangle, Landmark, Settings } from "lucide-react";
 
 export default function App() {
+  const { t, language } = useLanguage();
+
   // Animation splash intro state
   const [showSplash, setShowSplash] = useState(true);
 
@@ -42,7 +46,7 @@ export default function App() {
   const [showBrandingModal, setShowBrandingModal] = useState(false);
 
   // Navigation tab tracker
-  const [activeTab, setActiveTab ] = useState<"dashboard" | "inventory" | "purchase" | "sales" | "expenses">("dashboard");
+  const [activeTab, setActiveTab ] = useState<"dashboard" | "inventory" | "purchase" | "sales" | "expenses" | "settings">("dashboard");
 
   // Prefilled purchase state for seamless cross-tab operations
   const [prefilledPurchase, setPrefilledPurchase] = useState<{ plantName: string; plantSize: string } | null>(null);
@@ -1141,8 +1145,8 @@ export default function App() {
             <NeonPlantLogo className="w-10 h-10 md:w-14 md:h-14" />
           )}
           <div>
-            <span className="text-sm md:text-2xl font-bold tracking-tight text-editorial-dark font-serif italic">Devakusuma Nursery Gardens</span>
-            <span className="text-[10px] font-sans uppercase tracking-widest text-editorial-primary/70 ml-2 font-medium">Farm OS</span>
+            <span className="text-sm md:text-2xl font-bold tracking-tight text-editorial-dark font-serif italic">{t("nurseryTitle")}</span>
+            <span className="text-[10px] font-sans uppercase tracking-widest text-editorial-primary/70 ml-2 font-medium">{t("farmOs")}</span>
           </div>
         </div>
 
@@ -1158,7 +1162,7 @@ export default function App() {
                   : "text-editorial-text hover:bg-editorial-primary/10"
               }`}
             >
-              Dashboard
+              {t("dashboard")}
             </button>
 
             <button
@@ -1170,7 +1174,7 @@ export default function App() {
                   : "text-editorial-text hover:bg-editorial-primary/10"
               }`}
             >
-              Inventory
+              {t("inventory")}
             </button>
 
             <button
@@ -1182,7 +1186,7 @@ export default function App() {
                   : "text-editorial-text hover:bg-editorial-primary/10"
               }`}
             >
-              Purchase
+              {t("purchase")}
             </button>
 
             <button
@@ -1194,7 +1198,7 @@ export default function App() {
                   : "text-editorial-text hover:bg-editorial-primary/10"
               }`}
             >
-              Sales
+              {t("sales")}
             </button>
 
             <button
@@ -1206,7 +1210,19 @@ export default function App() {
                   : "text-editorial-text hover:bg-editorial-primary/10"
               }`}
             >
-              Expenses
+              {t("expenses")}
+            </button>
+
+            <button
+              id="tab-settings"
+              onClick={() => setActiveTab("settings")}
+              className={`px-4 md:px-5 py-2 rounded-full text-xs font-sans uppercase tracking-widest font-bold transition-colors ${
+                activeTab === "settings"
+                  ? "bg-editorial-primary text-white"
+                  : "text-editorial-text hover:bg-editorial-primary/10"
+              }`}
+            >
+              {t("settings")}
             </button>
           </div>
 
@@ -1352,6 +1368,16 @@ export default function App() {
             isReadOnly={isReadOnly}
           />
         )}
+
+        {activeTab === "settings" && (
+          <SettingsView
+            currentUser={currentUser}
+            usersList={usersList}
+            onResetData={handleResetData}
+            isReadOnly={isReadOnly}
+            canEditBranding={canEditBranding}
+          />
+        )}
       </main>
 
       {/* Editorial Footer */}
@@ -1359,10 +1385,10 @@ export default function App() {
         <div className="flex flex-col items-center md:items-start gap-1">
           <div className="flex items-center gap-2 text-xs md:text-sm uppercase tracking-[0.2em] font-sans font-extrabold text-editorial-primary/95">
             <Leaf className="w-4 h-4 text-editorial-primary font-bold fill-editorial-accent/15" />
-            <span>Devakusuma Nursery Gardens</span>
+            <span>{t("nurseryTitle")}</span>
           </div>
           <div className="text-xs font-serif italic text-stone-500 mt-0.5 flex items-center justify-center md:justify-start gap-1.5">
-            <span>Operator:</span>
+            <span>{t("operator")}:</span>
             <span className="font-sans font-extrabold text-[#D4AF37] not-italic uppercase tracking-wider text-[11.5px]">{currentUser.username}</span>
           </div>
         </div>
@@ -1375,7 +1401,7 @@ export default function App() {
               className="font-bold text-red-600 hover:text-red-800 hover:underline transition-all uppercase cursor-pointer"
               title="Restores original stock catalog for demo review"
             >
-              Reset Demo Seeds
+              {t("resetDemo")}
             </button>
           )}
         </div>
@@ -1396,7 +1422,7 @@ export default function App() {
           }`}
         >
           <LayoutDashboard className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px] font-sans uppercase tracking-wider font-semibold">Dashboard</span>
+          <span className="text-[9px] font-sans uppercase tracking-wider font-semibold">{t("dashboard")}</span>
         </button>
 
         <button
@@ -1409,7 +1435,7 @@ export default function App() {
           }`}
         >
           <Trees className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px] font-sans uppercase tracking-wider font-semibold">Inventory</span>
+          <span className="text-[9px] font-sans uppercase tracking-wider font-semibold">{t("inventory")}</span>
         </button>
 
         <button
@@ -1422,7 +1448,7 @@ export default function App() {
           }`}
         >
           <ShoppingCart className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px] font-sans uppercase tracking-wider font-semibold">Purchase</span>
+          <span className="text-[9px] font-sans uppercase tracking-wider font-semibold">{t("purchase")}</span>
         </button>
 
         <button
@@ -1435,7 +1461,7 @@ export default function App() {
           }`}
         >
           <ShoppingBag className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px] font-sans uppercase tracking-wider font-semibold">Sales</span>
+          <span className="text-[9px] font-sans uppercase tracking-wider font-semibold">{t("sales")}</span>
         </button>
 
         <button
@@ -1448,7 +1474,20 @@ export default function App() {
           }`}
         >
           <Landmark className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px] font-sans uppercase tracking-wider font-semibold">Expenses</span>
+          <span className="text-[9px] font-sans uppercase tracking-wider font-semibold">{t("expenses")}</span>
+        </button>
+
+        <button
+          id="mobile-tab-settings"
+          onClick={() => setActiveTab("settings")}
+          className={`flex flex-col items-center justify-center flex-1 py-1 text-center transition-colors cursor-pointer ${
+            activeTab === "settings"
+              ? "text-editorial-primary font-bold"
+              : "text-editorial-text/50 font-medium"
+          }`}
+        >
+          <Settings className="w-5 h-5 mb-0.5" />
+          <span className="text-[9px] font-sans uppercase tracking-wider font-semibold">{t("settings")}</span>
         </button>
       </div>
 

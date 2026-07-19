@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { SalesRecord, InventoryItem, SaleLineItem } from "../types";
 import { FileText, Calendar, User, ShoppingBag, AlertTriangle, Download, Share2, Printer, X, CheckCircle, Edit2, Trash2, Save, Plus, Trash } from "lucide-react";
+import { useLanguage } from "../lib/LanguageContext";
 
 interface SalesViewProps {
   inventory: InventoryItem[];
@@ -28,6 +29,7 @@ export default function SalesView({
   onUpdateSale,
   isReadOnly = false
 }: SalesViewProps) {
+  const { t, language } = useLanguage();
   // Sales Metadata State
   const [saleDate, setSaleDate] = useState(new Date().toISOString().split("T")[0]);
   const [customerName, setCustomerName] = useState("");
@@ -401,18 +403,20 @@ export default function SalesView({
           <div className="space-y-2">
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-sans uppercase tracking-[0.2em] font-semibold text-editorial-primary">
-                Outflow Accounts
+                {language === "en" ? "Outflow Accounts" : "అవుట్‌ఫ్లో ఖాతాలు"}
               </span>
               <span className="w-1.5 h-1.5 rounded-full bg-editorial-accent"></span>
               <span className="text-[10px] font-mono uppercase tracking-wider text-editorial-primary/70">
-                POS registers
+                {language === "en" ? "POS registers" : "POS రిజిస్టర్లు"}
               </span>
             </div>
             <h2 className="text-3xl font-serif font-semibold text-editorial-dark tracking-tight">
-              Sell Plants to Customers
+              {language === "en" ? "Sell Plants to Customers" : "మొక్కలను కస్టమర్లకు విక్రయించండి"}
             </h2>
             <p className="text-sm text-editorial-primary/80 max-w-2xl font-serif italic">
-              Record nursery sales. Dynamic MRP matching loads existing sizes with editable price offsets to grant loyalty discounts.
+              {language === "en" 
+                ? "Record nursery sales. Dynamic MRP matching loads existing sizes with editable price offsets to grant loyalty discounts." 
+                : "నర్సరీ అమ్మకాలను రికార్డ్ చేయండి. డైనమిక్ MRP సరిపోలిక విశ్వసనీయత తగ్గింపులను మంజూరు చేయడానికి సవరించగలిగే ధర ఆఫ్‌సెట్‌లతో ఇప్పటికే ఉన్న పరిమాణాలను లోడ్ చేస్తుంది."}
             </p>
           </div>
         </div>
@@ -423,9 +427,13 @@ export default function SalesView({
               <ShoppingBag className="w-5 h-5" />
             </div>
             <div className="space-y-1.5 max-w-sm mx-auto">
-              <h3 className="font-serif text-[15px] font-bold text-stone-800">Sales Checkout Disabled</h3>
+              <h3 className="font-serif text-[15px] font-bold text-stone-800">
+                {language === "en" ? "Sales Checkout Disabled" : "అమ్మకాల చెక్అవుట్ నిలిపివేయబడింది"}
+              </h3>
               <p className="text-xs text-stone-500 leading-relaxed font-serif italic">
-                Your current active operator role is view-only. Only Owner accounts can register botanical sale checkouts.
+                {language === "en" 
+                  ? "Your current active operator role is view-only. Only Owner accounts can register botanical sale checkouts." 
+                  : "మీ ప్రస్తుత క్రియాశీల ఆపరేటర్ పాత్ర వీక్షణ మాత్రమే. యజమాని ఖాతాలు మాత్రమే మొక్కల అమ్మకాల చెక్అవుట్‌లను నమోదు చేయగలవు."}
               </p>
             </div>
           </div>

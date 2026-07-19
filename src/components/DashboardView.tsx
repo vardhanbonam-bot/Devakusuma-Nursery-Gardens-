@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from "react";
 import { InventoryItem, PurchaseRecord, SalesRecord, ExpenseRecord } from "../types";
 import { PLANT_PEAK_SEASONS } from "../sampleData";
+import { useLanguage } from "../lib/LanguageContext";
 import {
   TrendingUp,
   AlertTriangle,
@@ -44,6 +45,8 @@ export default function DashboardView({
   onUpdatePurchase,
   isReadOnly = false
 }: DashboardViewProps) {
+  const { t, language } = useLanguage();
+
   // Fix Today's Revenue Glitch: default target date to the actual current system date dynamically!
   const [targetDateStr, setTargetDateStr] = useState(() => {
     return new Date().toISOString().split("T")[0];
@@ -480,25 +483,27 @@ export default function DashboardView({
         <div className="space-y-2">
           <div className="flex items-center gap-2">
             <span className="text-[10px] font-sans uppercase tracking-[0.2em] font-semibold text-editorial-primary">
-              Management Portal
+              {language === "en" ? "Management Portal" : "నిర్వహణ పోర్టల్"}
             </span>
             <span className="w-1.5 h-1.5 rounded-full bg-editorial-accent"></span>
             <span className="text-[10px] font-mono uppercase tracking-wider text-editorial-primary/70">
-              Live Stock Ledger
+              {language === "en" ? "Live Stock Ledger" : "లైవ్ స్టాక్ లెడ్జర్"}
             </span>
           </div>
           <h2 className="text-3xl font-serif font-semibold text-editorial-dark tracking-tight">
-            Owner Business Overview
+            {t("dashboardOverview")}
           </h2>
           <p className="text-sm text-editorial-primary/80 max-w-2xl font-serif italic">
-            This analytical dashboard aggregates nursery purchase ledgers, retail sale receipts, and crop metrics to monitor cashflow.
+            {language === "en" 
+              ? "This analytical dashboard aggregates nursery purchase ledgers, retail sale receipts, and crop metrics to monitor cashflow." 
+              : "ఈ విశ్లేషణాత్మక డాష్‌బోర్డ్ నగదు ప్రవాహాన్ని పర్యవేక్షించడానికి నర్సరీ కొనుగోలు లెడ్జర్‌లు, రిటైల్ విక్రయాల రశీదులు మరియు పంట కొలమానాలను సమూహపరుస్తుంది."}
           </p>
         </div>
 
         {/* Target simulation day selector in Editorial Style */}
         <div className="flex flex-col gap-1.5 bg-editorial-bg p-4 rounded-xl border border-editorial-primary/10 select-none">
           <label className="text-[9px] font-sans uppercase tracking-[0.15em] font-bold text-editorial-primary">
-            Target Analytics Date (Today)
+            {language === "en" ? "Target Analytics Date (Today)" : "విశ్లేషణల లక్ష్య తేదీ (ఈరోజు)"}
           </label>
           <input
             type="date"
@@ -512,34 +517,34 @@ export default function DashboardView({
       {/* Revenue Grid KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
         <div className="bg-white border border-editorial-primary/10 p-6 rounded-2xl shadow-xs transition hover:border-editorial-primary/25">
-          <div className="text-[10px] font-sans uppercase tracking-widest text-editorial-primary/60 font-bold mb-2">Today's Revenue</div>
+          <div className="text-[10px] font-sans uppercase tracking-widest text-editorial-primary/60 font-bold mb-2">{t("todaySales")}</div>
           <div className="text-3xl font-serif font-medium text-editorial-dark">₹{revenueToday.toLocaleString("en-IN")}</div>
           <div className="text-[9px] text-editorial-primary/80 font-semibold mt-2.5 flex items-center gap-1 font-sans">
             <TrendingUp className="w-3 h-3 text-editorial-accent" />
-            <span>Updated instantly</span>
+            <span>{language === "en" ? "Updated instantly" : "తక్షణమే నవీకరించబడింది"}</span>
           </div>
         </div>
 
         <div className="bg-white border border-editorial-primary/10 p-6 rounded-2xl shadow-xs transition hover:border-editorial-primary/25">
-          <div className="text-[10px] font-sans uppercase tracking-widest text-editorial-primary/60 font-bold mb-2">Weekly Earnings</div>
+          <div className="text-[10px] font-sans uppercase tracking-widest text-editorial-primary/60 font-bold mb-2">{t("sevenDayRevenue")}</div>
           <div className="text-3xl font-serif font-medium text-editorial-dark">₹{revenueWeek.toLocaleString("en-IN")}</div>
-          <div className="text-[9px] text-editorial-primary/60 font-mono mt-2.5">Last 7 days from target</div>
+          <div className="text-[9px] text-editorial-primary/60 font-mono mt-2.5">{language === "en" ? "Last 7 days from target" : "లక్ష్య తేదీ నుండి గత 7 రోజులు"}</div>
         </div>
 
         <div className="bg-white border border-editorial-primary/10 p-6 rounded-2xl shadow-xs transition hover:border-editorial-primary/25">
-          <div className="text-[10px] font-sans uppercase tracking-widest text-editorial-primary/60 font-bold mb-2">Monthly Earnings</div>
+          <div className="text-[10px] font-sans uppercase tracking-widest text-editorial-primary/60 font-bold mb-2">{t("monthlyEarnings")}</div>
           <div className="text-3xl font-serif font-medium text-editorial-dark">₹{revenueMonth.toLocaleString("en-IN")}</div>
           <div className="text-[9px] text-editorial-primary font-medium mt-2.5">
-            <span className="bg-editorial-accent/20 text-editorial-dark px-2 py-0.5 rounded-full font-sans text-[9px] uppercase tracking-wider font-semibold">Active Cycle</span>
+            <span className="bg-editorial-accent/20 text-editorial-dark px-2 py-0.5 rounded-full font-sans text-[9px] uppercase tracking-wider font-semibold">{language === "en" ? "Active Cycle" : "సక్రియ చక్రం"}</span>
           </div>
         </div>
 
         <div className="bg-editorial-primary text-[#F5F5F0] p-6 rounded-2xl shadow-xs flex flex-col justify-between hover:bg-opacity-95 transition">
           <div>
-            <div className="text-[10px] font-sans uppercase tracking-widest text-editorial-accent-light/80 font-bold mb-2">Annual Sales (2026)</div>
+            <div className="text-[10px] font-sans uppercase tracking-widest text-editorial-accent-light/80 font-bold mb-2">{t("annualRevenue")} ({targetYear})</div>
             <div className="text-3xl font-serif font-medium">₹{revenueYear.toLocaleString("en-IN")}</div>
           </div>
-          <span className="text-[9px] text-editorial-accent-light/70 font-mono mt-4 uppercase tracking-[0.1em]">Ledger Totals</span>
+          <span className="text-[9px] text-editorial-accent-light/70 font-mono mt-4 uppercase tracking-[0.1em]">{language === "en" ? "Ledger Totals" : "లెడ్జర్ మొత్తాలు"}</span>
         </div>
       </div>
 
@@ -1105,10 +1110,12 @@ export default function DashboardView({
           <div className="space-y-1">
             <h3 className="text-sm uppercase tracking-wider font-bold text-editorial-dark font-sans flex items-center gap-2">
               <Activity className="w-4 h-4 text-editorial-primary" />
-              Recent Transactions Master Ledger
+              {language === "en" ? "Recent Transactions Master Ledger" : "ఇటీవలి లావాదేవీల మాస్టర్ లెడ్జర్"}
             </h3>
             <p className="text-xs text-editorial-primary/70 font-serif italic">
-              Review, edit figures, or cancel (delete) mistaken receipts which recalculates inventory level automatically.
+              {language === "en" 
+                ? "Review, edit figures, or cancel (delete) mistaken receipts which recalculates inventory level automatically." 
+                : "లావాదేవీలను సమీక్షించండి, సవరించండి లేదా తప్పుగా నమోదైన రశీదులను తొలగించండి, ఇది ఇన్వెంటరీ స్థాయిలను స్వయంచాలకంగా లెక్కిస్తుంది."}
             </p>
           </div>
 
@@ -1123,7 +1130,7 @@ export default function DashboardView({
                   txFilter === "all" ? "bg-white text-editorial-dark shadow-xs border border-editorial-primary/5" : "text-editorial-primary/70 hover:text-editorial-dark hover:bg-stone-50"
                 }`}
               >
-                All Receipts
+                {language === "en" ? "All Receipts" : "అన్ని రశీదులు"}
               </button>
               <button
                 type="button"
@@ -1132,7 +1139,7 @@ export default function DashboardView({
                   txFilter === "sale" ? "bg-white text-editorial-dark shadow-xs border border-editorial-primary/5" : "text-editorial-primary/70 hover:text-editorial-dark hover:bg-stone-50"
                 }`}
               >
-                Sales (Out)
+                {language === "en" ? "Sales (Out)" : "అమ్మకాలు (అవుట్)"}
               </button>
               <button
                 type="button"
@@ -1141,7 +1148,7 @@ export default function DashboardView({
                   txFilter === "purchase" ? "bg-white text-editorial-dark shadow-xs border border-editorial-primary/5" : "text-editorial-primary/70 hover:text-editorial-dark hover:bg-stone-50"
                 }`}
               >
-                Purchases (In)
+                {language === "en" ? "Purchases (In)" : "కొనుగోళ్లు (ఇన్)"}
               </button>
               <button
                 type="button"
@@ -1150,7 +1157,7 @@ export default function DashboardView({
                   txFilter === "expense" ? "bg-white text-editorial-dark shadow-xs border border-editorial-primary/5" : "text-editorial-primary/70 hover:text-editorial-dark hover:bg-stone-50"
                 }`}
               >
-                Expenses (Out)
+                {language === "en" ? "Expenses (Out)" : "ఖర్చులు (అవుట్)"}
               </button>
             </div>
 

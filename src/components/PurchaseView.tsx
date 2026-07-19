@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { PurchaseRecord, InventoryItem } from "../types";
 import { ShoppingCart, Plus, Calendar, User, Sparkles } from "lucide-react";
+import { useLanguage } from "../lib/LanguageContext";
 
 interface PurchaseViewProps {
   inventory: InventoryItem[];
@@ -21,6 +22,7 @@ export default function PurchaseView({
   prefilledPurchase = null,
   onClearPrefilled
 }: PurchaseViewProps) {
+  const { t, language } = useLanguage();
   const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().split("T")[0]);
   const [supplierName, setSupplierName] = useState("");
   const [plantName, setPlantName] = useState("");
@@ -147,18 +149,20 @@ export default function PurchaseView({
           <div className="space-y-2">
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-sans uppercase tracking-[0.2em] font-semibold text-editorial-primary">
-                Procurements
+                {language === "en" ? "Procurements" : "కొనుగోళ్లు"}
               </span>
               <span className="w-1.5 h-1.5 rounded-full bg-editorial-accent"></span>
               <span className="text-[10px] font-mono uppercase tracking-wider text-editorial-primary/70">
-                Inflow Logs
+                {language === "en" ? "Inflow Logs" : "ఇన్‌ఫ్లో లాగ్‌లు"}
               </span>
             </div>
             <h2 className="text-3xl font-serif font-semibold text-editorial-dark tracking-tight">
-              Buy & Purchase Plants
+              {language === "en" ? "Buy & Purchase Plants" : "మొక్కలు కొనుగోలు చేయండి"}
             </h2>
             <p className="text-sm text-editorial-primary/80 max-w-2xl font-serif italic">
-              Record new batch purchases from suppliers to restock the nursery instantly.
+              {language === "en" 
+                ? "Record new batch purchases from suppliers to restock the nursery instantly." 
+                : "నర్సరీని వెంటనే పునరుద్ధరించడానికి సరఫరాదారుల నుండి కొత్త బ్యాచ్ కొనుగోళ్లను నమోదు చేయండి."}
             </p>
           </div>
         </div>
@@ -169,9 +173,13 @@ export default function PurchaseView({
               <ShoppingCart className="w-5 h-5" />
             </div>
             <div className="space-y-1.5 max-w-sm mx-auto">
-              <h3 className="font-serif text-[15px] font-bold text-stone-800">Purchase Recording Disabled</h3>
+              <h3 className="font-serif text-[15px] font-bold text-stone-800">
+                {language === "en" ? "Purchase Recording Disabled" : "కొనుగోలు రికార్డింగ్ నిలిపివేయబడింది"}
+              </h3>
               <p className="text-xs text-stone-500 leading-relaxed font-serif italic">
-                Your current active operator role is view-only. Only Owners, Stalwarts, and Head - Managers can add and record new supplier purchases.
+                {language === "en" 
+                  ? "Your current active operator role is view-only. Only Owners, Stalwarts, and Head - Managers can add and record new supplier purchases." 
+                  : "మీ ప్రస్తుత క్రియాశీల ఆపరేటర్ పాత్ర వీక్షణ మాత్రమే. యజమానులు, ముఖ్య నిర్వహకులు మరియు హెడ్ మేనేజర్లు మాత్రమే కొత్త సరఫరాదారు కొనుగోళ్లను జోడించగలరు మరియు రికార్డ్ చేయగలరు."}
               </p>
             </div>
           </div>

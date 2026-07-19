@@ -2,6 +2,7 @@ import React, { useState, useRef } from "react";
 import { InventoryItem } from "../types";
 import { Leaf, Plus, Sparkles, AlertTriangle, FileSpreadsheet, Search, Check, Upload, Edit2, Trash2, Calendar, TrendingUp, Download, Percent } from "lucide-react";
 import { PLANT_PEAK_SEASONS } from "../sampleData";
+import { useLanguage } from "../lib/LanguageContext";
 
 interface InventoryViewProps {
   inventory: InventoryItem[];
@@ -24,6 +25,8 @@ export default function InventoryView({
   isReadOnly = false,
   onRestockTrigger,
 }: InventoryViewProps) {
+  const { t, language } = useLanguage();
+
   // Add Plant Form State
   const [showAddForm, setShowAddForm] = useState(false);
   
@@ -420,18 +423,20 @@ export default function InventoryView({
         <div className="space-y-2">
           <div className="flex items-center gap-2">
             <span className="text-[10px] font-sans uppercase tracking-[0.2em] font-semibold text-editorial-primary">
-              Nursery Catalog
+              {language === "en" ? "Nursery Catalog" : "నర్సరీ కేటలాగ్"}
             </span>
             <span className="w-1.5 h-1.5 rounded-full bg-editorial-accent"></span>
             <span className="text-[10px] font-mono uppercase tracking-wider text-editorial-primary/70">
-              Live Stock
+              {language === "en" ? "Live Stock" : "లైవ్ స్టాక్"}
             </span>
           </div>
           <h2 className="text-2xl md:text-3xl font-serif font-semibold text-editorial-dark tracking-tight">
-            Live Plant Inventory
+            {language === "en" ? "Live Plant Inventory" : "ప్రత్యక్ష మొక్కల జాబితా"}
           </h2>
           <p className="text-xs md:text-sm text-editorial-primary/80 max-w-2xl font-serif italic pb-1">
-            Check, search, and update active stock sizes, quantities, and selling prices.
+            {language === "en" 
+              ? "Check, search, and update active stock sizes, quantities, and selling prices." 
+              : "క్రియాశీల స్టాక్ పరిమాణాలు, పరిమాణాన్ని మరియు విక్రయ ధరలను తనిఖీ చేయండి, శోధించండి మరియు నవీకరించండి."}
           </p>
         </div>
 
@@ -442,11 +447,11 @@ export default function InventoryView({
               className="px-3 md:px-5 py-2 md:py-2.5 rounded-full text-[10px] md:text-xs font-sans uppercase tracking-wider font-bold transition border border-editorial-primary/20 text-editorial-dark bg-editorial-bg hover:bg-white shrink-0 cursor-pointer flex items-center gap-1.5"
             >
               <Download className="w-3.5 h-3.5" />
-              Export CSV
+              {language === "en" ? "Export CSV" : "CSV ఎగుమతి"}
             </button>
             <div className="px-4 py-2 border border-stone-200 bg-stone-50 rounded-full font-sans text-[10px] font-bold uppercase tracking-wider text-stone-600 flex items-center gap-1.5 shadow-xs select-none">
               <span className="w-1.5 h-1.5 rounded-full bg-stone-400"></span>
-              View Only Mode
+              {language === "en" ? "View Only Mode" : "వీక్షణ మోడ్ మాత్రమే"}
             </div>
           </div>
         ) : (
@@ -460,7 +465,7 @@ export default function InventoryView({
               }}
               className="px-3 md:px-5 py-2 md:py-2.5 rounded-full text-[10px] md:text-xs font-sans uppercase tracking-wider font-bold transition bg-editorial-primary text-white hover:bg-editorial-dark shrink-0 cursor-pointer"
             >
-              + Add Single Plant
+              {language === "en" ? "+ Add Single Plant" : "+ ఒకే మొక్కను జోడించు"}
             </button>
             <button
               id="btn-import-excel"
@@ -471,7 +476,7 @@ export default function InventoryView({
               }}
               className="px-3 md:px-5 py-2 md:py-2.5 rounded-full text-[10px] md:text-xs font-sans uppercase tracking-wider font-bold transition border border-editorial-primary/20 text-editorial-dark bg-editorial-bg hover:bg-white shrink-0 cursor-pointer"
             >
-              Import Excel / CSV
+              {language === "en" ? "Import Excel / CSV" : "ఎక్సెల్ / CSV దిగుమతి"}
             </button>
             <button
               id="btn-profit-calculator"
@@ -483,14 +488,14 @@ export default function InventoryView({
               className="px-3 md:px-5 py-2 md:py-2.5 rounded-full text-[10px] md:text-xs font-sans uppercase tracking-wider font-bold transition border border-indigo-500/20 text-indigo-700 bg-indigo-50/50 hover:bg-indigo-50 shrink-0 cursor-pointer flex items-center gap-1"
             >
               <Percent className="w-3.5 h-3.5" />
-              Margin Estimator
+              {language === "en" ? "Margin Estimator" : "లాభాల అంచనాదారు"}
             </button>
             <button
               onClick={handleExportCSV}
               className="px-3 md:px-5 py-2 md:py-2.5 rounded-full text-[10px] md:text-xs font-sans uppercase tracking-wider font-bold transition border border-editorial-primary/20 text-editorial-dark bg-editorial-bg hover:bg-white shrink-0 cursor-pointer flex items-center gap-1.5"
             >
               <Download className="w-3.5 h-3.5" />
-              Export CSV
+              {language === "en" ? "Export CSV" : "CSV ఎగుమతి"}
             </button>
           </div>
         )}

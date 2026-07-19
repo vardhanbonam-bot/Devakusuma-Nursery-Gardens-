@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from "react";
 import { ExpenseRecord, ExpenseCategory, ExpenseSubcategory } from "../types";
 import * as XLSX from "xlsx";
+import { useLanguage } from "../lib/LanguageContext";
 import { 
   Plus, 
   Trash2, 
@@ -64,6 +65,7 @@ export default function ExpensesView({
   onDeleteSubcategory,
   isReadOnly = false,
 }: ExpensesViewProps) {
+  const { t, language } = useLanguage();
   // Local form states
   const [date, setDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [category, setCategory] = useState("Soil & growing medium");
@@ -927,18 +929,20 @@ export default function ExpensesView({
         <div className="space-y-2">
           <div className="flex items-center gap-2">
             <span className="text-[10px] font-sans uppercase tracking-[0.2em] font-semibold text-editorial-primary">
-              Financial ledger
+              {language === "en" ? "Financial ledger" : "ఆర్థిక లెడ్జర్"}
             </span>
             <span className="w-1.5 h-1.5 rounded-full bg-editorial-accent"></span>
             <span className="text-[10px] font-mono uppercase tracking-wider text-editorial-primary/70">
-              Outflow Tracker
+              {language === "en" ? "Outflow Tracker" : "ఖర్చుల ట్రాకర్"}
             </span>
           </div>
           <h2 className="text-3xl font-serif font-semibold text-editorial-dark tracking-tight">
-            Nursery Business Expenses
+            {language === "en" ? "Nursery Business Expenses" : "నర్సరీ వ్యాపార ఖర్చులు"}
           </h2>
           <p className="text-sm text-editorial-primary/80 max-w-2xl font-serif italic">
-            A secure standalone ledger to record material, payroll, utility, and maintenance spending, separated from retail revenues.
+            {language === "en" 
+              ? "A secure standalone ledger to record material, payroll, utility, and maintenance spending, separated from retail revenues." 
+              : "రిటైల్ రాబడుల నుండి విడిగా మెటీరియల్, పేరోల్, యుటిలిటీ మరియు మెయింటెనెన్స్ ఖర్చులను రికార్డ్ చేయడానికి ఒక సురక్షితమైన స్వతంత్ర లెడ్జర్."}
           </p>
         </div>
       </div>
