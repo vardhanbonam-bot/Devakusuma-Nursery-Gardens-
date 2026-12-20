@@ -1,706 +1,660 @@
-import React, { useState, useEffect } from "react";
-import { NurseryUser } from "../types";
-import { Sprout, UserPlus, Trash2, KeyRound, ArrowLeft, ArrowRight, UserCircle2 } from "lucide-react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import type { NurseryUser } from "../types";
+import {
+  ShieldCheck,
+  AlertTriangle,
+  RefreshCw,
+  Globe,
+  Eye,
+  EyeOff,
+  Check,
+  UserPlus,
+  Delete,
+  ArrowRight,
+  RotateCcw,
+} from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { fetchCollection, saveItem, removeItem } from "../lib/firebase";
+import {
+  createPinCredentials,
+  isValidPinFormat,
+  resolveProfileRole,
+  verifyProfilePin,
+} from "../lib/authRbac";
+import { translateRole, useLanguage } from "../lib/LanguageContext";
 import NeonPlantLogo from "./NeonPlantLogo";
 
 interface SignInViewProps {
+  profiles: NurseryUser[];
+  profilesLoading: boolean;
+  authError: string | null;
   onSignInSuccess: (user: NurseryUser) => void;
+  onCreateFirstOwner: (params: {
+    username: string;
+    pin: string;
+  }) => Promise<{ ok: boolean; user?: NurseryUser; error?: string }>;
+  onChangeLanguage: () => void;
 }
 
-const DEFAULT_USERS: NurseryUser[] = [
-  { id: "u-1", username: "Sri Rama Satya", role: "Stalwart", pin: "2004", avatarColor: "#5A5A40" },
-  { id: "u-2", username: "Surendra Bonam", role: "Head - Manager", pin: "1977", avatarColor: "#3D2B1F" },
-  { id: "u-3", username: "Gangadhar Bonam", role: "Manager", pin: "1234", avatarColor: "#4A5D4E" },
-  { id: "u-4", username: "Shivaji Bonam", role: "Assistant Manager", pin: "1111", avatarColor: "#A3B18A" },
-];
+const MAX_PIN_ATTEMPTS = 5;
+const COOLDOWN_SECONDS = 30;
+const MAX_PIN_LENGTH = 8;
 
-export default function SignInView({ onSignInSuccess }: SignInViewProps) {
-  const [users, setUsers] = useState<NurseryUser[]>([]);
-  const [selectedUser, setSelectedUser] = useState<NurseryUser | null>(null);
+const PROFILE_SPRING = {
+  type: "spring" as const,
+  stiffness: 430,
+  damping: 33,
+  mass: 0.78,
+};
+
+const KEYPAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const;
+
+export default function SignInView({
+  profiles,
+  profilesLoading,
+  authError,
+  onSignInSuccess,
+  onCreateFirstOwner,
+  onChangeLanguage,
+}: SignInViewProps) {
+  const { language, t } = useLanguage();
+  const pinInputRef = useRef<HTMLInputElement>(null);
+
+  const [selectedProfileId, setSelectedProfileId] = useState<string>("");
   const [pinInput, setPinInput] = useState("");
-  const [errorMessage, setErrorMessage] = useState("");
-  const [isLoggingIn, setIsLoggingIn] = useState(false);
-  const [loggedInUser, setLoggedInUser] = useState<NurseryUser | null>(null);
+  const [showPin, setShowPin] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [cooldownRemaining, setCooldownRemaining] = useState(0);
+  const [shakeCount, setShakeCount] = useState(0);
 
-  // Create user form state
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [newUsername, setNewUsername] = useState("");
-  const [newRole, setNewRole] = useState("Sales Staff");
-  const [newPin, setNewPin] = useState("");
-  const [newAvatarColor, setNewAvatarColor] = useState("#5A5A40");
-  
-  // Custom profile deletion confirmation state
-  const [profileToDelete, setProfileToDelete] = useState<NurseryUser | null>(null);
+  // First-time Owner setup state (shown only when zero profiles exist anywhere)
+  const [ownerName, setOwnerName] = useState("");
+  const [newOwnerPin, setNewOwnerPin] = useState("");
+  const [confirmOwnerPin, setConfirmOwnerPin] = useState("");
 
-  const avatarColors = [
-    "#5A5A40", // Brand editorial-primary
-    "#3D2B1F", // Brand editorial-dark
-    "#A3B18A", // Brand editorial-accent
-    "#4A5D4E", // Deep forest green
-    "#7D6B58", // Warm taupe
-    "#B08968", // Earth clay
-  ];
-
-  // Load users from localStorage or set defaults
   useEffect(() => {
-    const initUsers = async () => {
-      try {
-        const dbUsers = await fetchCollection<NurseryUser>("users");
-        if (dbUsers && dbUsers.length > 0) {
-          let updated = dbUsers;
-          let needsUpdate = false;
-          updated = updated.map(u => {
-            if (u.username === "Surendra Bonam" && u.role !== "Head - Manager") {
-              needsUpdate = true;
-              const uCopy = { ...u, role: "Head - Manager" };
-              saveItem("users", u.id, uCopy).catch(console.error);
-              return uCopy;
-            }
-            return u;
-          });
-
-          setUsers(updated);
-          localStorage.setItem("devakusuma_users", JSON.stringify(updated));
-          return;
-        }
-      } catch (err) {
-        console.warn("Could not fetch users from Firestore, falling back to local storage:", err);
-      }
-
-      const localUsers = localStorage.getItem("devakusuma_users");
-      if (localUsers) {
-        try {
-          const parsed = JSON.parse(localUsers) as NurseryUser[];
-          const hasOldFormat = parsed.some(u => u.username === "Bonam Surendra" || u.username === "Annapoorna");
-          const hasNewRepresentative = parsed.some(u => u.username === "Surendra Bonam") && parsed.some(u => u.username === "Sri Rama Satya");
-          if (hasOldFormat || !hasNewRepresentative) {
-            setUsers(DEFAULT_USERS);
-            localStorage.setItem("devakusuma_users", JSON.stringify(DEFAULT_USERS));
-            for (const u of DEFAULT_USERS) {
-              saveItem("users", u.id, u).catch(console.error);
-            }
-          } else {
-            let updated = parsed;
-            let needsSave = false;
-            updated = updated.map(u => {
-              if (u.username === "Surendra Bonam" && u.role !== "Head - Manager") {
-                needsSave = true;
-                return { ...u, role: "Head - Manager" };
-              }
-              return u;
-            });
-
-            setUsers(updated);
-            localStorage.setItem("devakusuma_users", JSON.stringify(updated));
-            for (const u of updated) {
-              saveItem("users", u.id, u).catch(console.error);
-            }
-          }
-        } catch (e) {
-          setUsers(DEFAULT_USERS);
-          localStorage.setItem("devakusuma_users", JSON.stringify(DEFAULT_USERS));
-        }
-      } else {
-        setUsers(DEFAULT_USERS);
-        localStorage.setItem("devakusuma_users", JSON.stringify(DEFAULT_USERS));
-        for (const u of DEFAULT_USERS) {
-          saveItem("users", u.id, u).catch(console.error);
-        }
-      }
-    };
-
-    initUsers();
-  }, []);
-
-  const handleSelectUser = (user: NurseryUser) => {
-    setSelectedUser(user);
-    setPinInput("");
-    setErrorMessage("");
-  };
-
-  const handleBackToProfiles = () => {
-    setSelectedUser(null);
-    setPinInput("");
-    setErrorMessage("");
-    setIsLoggingIn(false);
-    setLoggedInUser(null);
-  };
-
-  const handlePinKeyPress = (num: string) => {
-    setErrorMessage("");
-    if (pinInput.length < 8) {
-      setPinInput(pinInput + num);
+    if (profiles.length === 0) {
+      setSelectedProfileId("");
+      return;
     }
+    const currentExists = profiles.some((p) => p.id === selectedProfileId);
+    if (!currentExists) {
+      const firstActive = profiles.find((p) => p.active !== false) ?? profiles[0];
+      setSelectedProfileId(firstActive.id);
+    }
+  }, [profiles, selectedProfileId]);
+
+  useEffect(() => {
+    if (cooldownRemaining <= 0) return;
+    const timer = setInterval(() => {
+      setCooldownRemaining((prev) => {
+        if (prev <= 1) {
+          setFailedAttempts(0);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldownRemaining]);
+
+  const selectedProfile = useMemo(
+    () => profiles.find((p) => p.id === selectedProfileId) ?? null,
+    [profiles, selectedProfileId]
+  );
+
+  const triggerShake = () => setShakeCount((c) => c + 1);
+
+  const handleSelectProfile = (profile: NurseryUser) => {
+    setSelectedProfileId(profile.id);
+    setPinInput("");
+    setLocalError(null);
+    pinInputRef.current?.focus({ preventScroll: true });
+  };
+
+  const handleAppendDigit = (digit: string) => {
+    if (cooldownRemaining > 0 || busy) return;
+    setLocalError(null);
+    setPinInput((prev) => (prev.length >= MAX_PIN_LENGTH ? prev : prev + digit));
   };
 
   const handleBackspace = () => {
-    setErrorMessage("");
-    setPinInput(pinInput.slice(0, -1));
+    if (cooldownRemaining > 0 || busy) return;
+    setLocalError(null);
+    setPinInput((prev) => prev.slice(0, -1));
   };
 
   const handleClearPin = () => {
-    setErrorMessage("");
+    if (cooldownRemaining > 0 || busy) return;
+    setLocalError(null);
     setPinInput("");
   };
 
-  // Keyboard support for PIN entry
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (!selectedUser) return;
-      
-      if (e.key >= "0" && e.key <= "9") {
-        handlePinKeyPress(e.key);
-      } else if (e.key === "Backspace") {
-        handleBackspace();
-      } else if (e.key === "Enter") {
-        handleSubmitPin();
-      } else if (e.key === "Escape") {
-        handleBackToProfiles();
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [pinInput, selectedUser]);
-
-  const handleSubmitPin = () => {
-    if (!selectedUser) return;
-    
-    if (pinInput === selectedUser.pin) {
-      setIsLoggingIn(true);
-      setLoggedInUser(selectedUser);
-      setTimeout(() => {
-        onSignInSuccess(selectedUser);
-      }, 1900);
-    } else {
-      setErrorMessage("Incorrect PIN. Please try again.");
-      setPinInput("");
-    }
+  const handlePointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    e.currentTarget.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+    e.currentTarget.style.setProperty("--my", `${e.clientY - rect.top}px`);
   };
 
-  // Handle adding a new user profile (max 10 total)
-  const handleCreateProfile = (e: React.FormEvent) => {
+  const handlePinSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newUsername.trim()) return;
+    setLocalError(null);
 
-    if (users.length >= 10) {
-      alert("Employee profile limit of 10 reached. Please remove an unused profile before creating a new one.");
+    if (cooldownRemaining > 0) {
+      setLocalError(t("errPinCooldown", { seconds: cooldownRemaining }));
+      triggerShake();
       return;
     }
 
-    if (!/^\d{4,8}$/.test(newPin)) {
-      alert("PIN must be only numeric numbers, between 4 to 8 digits long.");
+    if (!selectedProfile) {
+      setLocalError(t("errSelectProfileFirst"));
+      triggerShake();
       return;
     }
 
-    const newUser: NurseryUser = {
-      id: `u-${Date.now()}`,
-      username: newUsername.trim(),
-      role: newRole,
-      pin: newPin,
-      avatarColor: newAvatarColor,
-    };
-
-    const updated = [...users, newUser];
-    setUsers(updated);
-    localStorage.setItem("devakusuma_users", JSON.stringify(updated));
-    saveItem("users", newUser.id, newUser).catch((err) => console.error("Firestore user save error:", err));
-
-    // Reset Form
-    setNewUsername("");
-    setNewRole("Sales Staff");
-    setNewPin("");
-    setShowAddForm(false);
-  };
-
-  const handleDeleteProfileClick = (user: NurseryUser, e: React.MouseEvent) => {
-    e.stopPropagation(); // Prevent logging in when clicking delete
-    
-    if (users.length <= 1) {
-      alert("You must have at least one operator profile active.");
+    if (selectedProfile.active === false || resolveProfileRole(selectedProfile) === null) {
+      setLocalError(t("errProfileInactive"));
+      triggerShake();
       return;
     }
 
-    setProfileToDelete(user);
+    const hasConfiguredPin =
+      (typeof selectedProfile.pinHash === "string" &&
+        selectedProfile.pinHash.length > 0 &&
+        typeof selectedProfile.pinSalt === "string" &&
+        selectedProfile.pinSalt.length > 0) ||
+      (typeof selectedProfile.pin === "string" && selectedProfile.pin.length > 0);
+
+    if (!hasConfiguredPin) {
+      setLocalError(t("noPinConfiguredNote"));
+      triggerShake();
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const matched = await verifyProfilePin(selectedProfile, pinInput);
+      if (!matched) {
+        const nextFailed = failedAttempts + 1;
+        setFailedAttempts(nextFailed);
+        setPinInput("");
+        triggerShake();
+        if (nextFailed >= MAX_PIN_ATTEMPTS) {
+          setCooldownRemaining(COOLDOWN_SECONDS);
+          setLocalError(t("errPinCooldown", { seconds: COOLDOWN_SECONDS }));
+        } else {
+          setLocalError(t("errInvalidPin", { name: selectedProfile.username }));
+        }
+        return;
+      }
+
+      setFailedAttempts(0);
+      setPinInput("");
+      onSignInSuccess(selectedProfile);
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const confirmDeleteProfile = () => {
-    if (!profileToDelete) return;
-    const updated = users.filter((u) => u.id !== profileToDelete.id);
-    setUsers(updated);
-    localStorage.setItem("devakusuma_users", JSON.stringify(updated));
-    removeItem("users", profileToDelete.id).catch((err) => console.error("Firestore user delete error:", err));
-    setProfileToDelete(null);
+  const handleCreateFirstOwnerSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+
+    const cleanName = ownerName.trim();
+    if (!cleanName) {
+      setLocalError(t("errOwnerNameRequired"));
+      triggerShake();
+      return;
+    }
+    if (!isValidPinFormat(newOwnerPin)) {
+      setLocalError(t("errPinFormat"));
+      triggerShake();
+      return;
+    }
+    if (newOwnerPin.trim() !== confirmOwnerPin.trim()) {
+      setLocalError(t("errPinMismatch"));
+      triggerShake();
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await createPinCredentials(newOwnerPin.trim());
+      const res = await onCreateFirstOwner({
+        username: cleanName,
+        pin: newOwnerPin.trim(),
+      });
+      if (!res.ok) {
+        setLocalError(res.error || t("errPinFormat"));
+        triggerShake();
+      }
+    } finally {
+      setBusy(false);
+    }
   };
+
+  const errorBanner = localError || authError;
+  const slotCount = Math.max(4, Math.min(MAX_PIN_LENGTH, pinInput.length));
 
   return (
-    <div className="min-h-screen bg-editorial-bg flex flex-col justify-between p-6 md:p-10 font-sans selection:bg-editorial-accent/30 selection:text-editorial-dark">
-      {/* Editorial Decorative Background Details */}
-      <div className="absolute top-0 left-0 w-full h-[6px] bg-editorial-primary" />
-      
-      {/* Top Brand Header */}
-      <header className="max-w-md w-full mx-auto text-center pt-8 md:pt-12">
-        <NeonPlantLogo className="w-20 h-20 mx-auto mb-4" />
-        <h1 className="text-3xl md:text-4xl font-serif italic text-editorial-dark font-bold tracking-tight">
-          Devakusuma Nursery
-        </h1>
-        <p className="text-[10px] md:text-xs font-sans font-bold uppercase tracking-[0.25em] text-editorial-primary/70 mt-1">
-          Botanical Stock & Invoice Ledger
-        </p>
-      </header>
+    <div
+      id="profile-pin-signin-screen"
+      className="min-h-screen bg-editorial-bg flex flex-col p-4 sm:p-6 font-sans selection:bg-emerald-200/60 selection:text-emerald-950 relative overflow-hidden"
+    >
+      {/* Ambient botanical background */}
+      <div className="fixed inset-0 botanical-dot-grid opacity-40 pointer-events-none" />
+      <div className="fixed -top-24 right-0 w-96 h-96 rounded-full bg-emerald-400/12 blur-[100px] animate-blob-1 pointer-events-none" />
+      <div className="fixed -bottom-28 -left-20 w-80 h-80 rounded-full bg-amber-300/12 blur-[90px] animate-blob-2 pointer-events-none" />
+      <div className="fixed top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-700 via-emerald-500 to-amber-400 z-50" />
 
-      {/* Main Container Section */}
-      <main className="flex-1 max-w-4xl w-full mx-auto flex items-center justify-center my-8">
+      {/* Minimal top switcher */}
+      <div className="max-w-xl w-full mx-auto flex items-center justify-between pt-1 pb-2 relative z-10">
+        <button
+          type="button"
+          onClick={onChangeLanguage}
+          className="inline-flex items-center gap-2 cursor-pointer group focus-visible:outline-none"
+          aria-label="Devakusuma"
+        >
+          <NeonPlantLogo className="w-10 h-10 transition-transform duration-300 group-hover:scale-105" />
+          <span className="font-serif italic font-bold text-lg text-editorial-dark tracking-tight">
+            Devakusuma
+          </span>
+        </button>
+
+        <motion.button
+          type="button"
+          id="signin-change-lang-btn"
+          onClick={onChangeLanguage}
+          whileHover={{ scale: 1.03 }}
+          whileTap={{ scale: 0.95 }}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/85 backdrop-blur-md border border-emerald-950/10 text-emerald-900 hover:border-emerald-400 hover:bg-white text-xs font-sans font-semibold transition-colors cursor-pointer shadow-xs"
+        >
+          <Globe className="w-3.5 h-3.5 text-emerald-600" />
+          <span>{t("changeLanguageBtn")}</span>
+        </motion.button>
+      </div>
+
+      {/* Main Centered Interactive Card */}
+      <main className="flex-1 max-w-xl w-full mx-auto flex items-center justify-center py-4 relative z-10">
         <AnimatePresence mode="wait">
-          {isLoggingIn && loggedInUser ? (
+          {profilesLoading ? (
             <motion.div
-              key="welcome-loader"
-              initial={{ opacity: 0, scale: 0.95 }}
+              key="profiles-loading"
+              initial={{ opacity: 0, scale: 0.97 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.92 }}
-              transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-              className="w-full max-w-md bg-white border border-editorial-primary/10 rounded-3xl p-10 md:p-12 shadow-[0_12px_45px_rgba(0,0,0,0.04)] text-center flex flex-col items-center justify-center relative overflow-hidden"
+              exit={{ opacity: 0, scale: 0.97 }}
+              className="w-full max-w-sm bg-white/92 backdrop-blur-xl border border-emerald-950/10 rounded-[2rem] p-10 shadow-[0_24px_60px_-20px_rgba(6,78,59,0.14)] text-center space-y-4"
             >
-              <div className="absolute -right-16 -top-16 w-36 h-36 rounded-full bg-emerald-500/5 filter blur-xl pointer-events-none" />
-              <div className="absolute -left-16 -bottom-16 w-36 h-36 rounded-full bg-[#D4AF37]/5 filter blur-xl pointer-events-none" />
-              
-              <div className="w-24 h-24 mb-6 relative flex items-center justify-center">
-                <motion.div
-                  initial={{ rotate: 0 }}
-                  animate={{ rotate: 360 }}
-                  transition={{ duration: 3, repeat: Infinity, ease: "linear" }}
-                  className="absolute inset-0 border-2 border-dashed border-[#D4AF37]/35 rounded-full"
-                />
-                <motion.div
-                  initial={{ scale: 0.8 }}
-                  animate={{ scale: [1, 1.06, 1] }}
-                  transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
-                  className="w-18 h-18 rounded-full flex items-center justify-center text-white font-sans text-xl font-bold font-semibold shadow-md shrink-0 overflow-hidden"
-                  style={{ backgroundColor: loggedInUser.avatarImage ? undefined : loggedInUser.avatarColor }}
-                >
-                  {loggedInUser.avatarImage ? (
-                    <img src={loggedInUser.avatarImage} alt={loggedInUser.username} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                  ) : (
-                    loggedInUser.username.slice(0, 2).toUpperCase()
-                  )}
-                </motion.div>
-              </div>
-
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.2 }}
-                className="space-y-3"
-              >
-                <div className="text-[10px] font-sans font-bold uppercase tracking-[0.25em] text-[#D4AF37]">
-                  Access Granted &bull; Secure Session
-                </div>
-                
-                <h2 className="text-2xl md:text-3xl font-serif italic font-bold text-editorial-dark">
-                  Welcome, {loggedInUser.username}
-                </h2>
-                
-                <p className="text-[11px] font-sans text-editorial-primary/70 uppercase tracking-widest font-semibold">
-                  Authorized Role: {loggedInUser.role}
-                </p>
-                
-                <div className="pt-6 flex flex-col items-center">
-                  <div className="w-24 h-[1px] bg-stone-150 relative overflow-hidden rounded-full">
-                    <motion.div
-                      initial={{ left: "-100%" }}
-                      animate={{ left: "100%" }}
-                      transition={{ duration: 1.5, repeat: Infinity, ease: "easeInOut" }}
-                      className="absolute inset-0 bg-[#A3B18A]"
-                    />
-                  </div>
-                  <span className="text-[9px] font-mono uppercase tracking-wider text-stone-400 mt-2.5 animate-pulse">
-                    Synchronizing ledger databases...
-                  </span>
-                </div>
-              </motion.div>
+              <RefreshCw className="w-7 h-7 text-emerald-600 animate-spin mx-auto" />
+              <p className="text-sm font-sans font-semibold text-editorial-dark">
+                {t("loadingProfiles")}
+              </p>
             </motion.div>
-          ) : !selectedUser ? (
-            <motion.div
-              key="profile-selection"
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -15 }}
-              transition={{ duration: 0.35, ease: "easeOut" }}
-              className="w-full max-w-2xl bg-white border border-editorial-primary/10 rounded-3xl p-8 md:p-12 shadow-[0_8px_30px_rgb(0,0,0,0.03)]"
+          ) : profiles.length === 0 ? (
+            <motion.form
+              key="first-owner-setup"
+              onPointerMove={handlePointerMove}
+              initial={{ opacity: 0, y: 14, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -12, scale: 0.985 }}
+              transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+              onSubmit={handleCreateFirstOwnerSubmit}
+              className="spotlight-surface w-full max-w-md bg-white/92 backdrop-blur-xl border border-emerald-950/10 rounded-[2rem] p-7 sm:p-9 shadow-[0_24px_60px_-20px_rgba(6,78,59,0.16)] space-y-5"
             >
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-editorial-primary/10 pb-6 mb-8">
-                <div>
-                  <h2 className="text-xl font-serif text-editorial-dark font-bold">
-                    Select Farm Operator
-                  </h2>
-                  <p className="text-xs text-editorial-primary/75 font-serif italic mt-0.5">
-                    Click your profile card and enter your PIN to access the gardens ledger.
-                  </p>
+              <div className="relative z-10 text-center space-y-1.5">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto mb-2">
+                  <UserPlus className="w-6 h-6" />
                 </div>
-                {!showAddForm && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAddForm(true)}
-                    className="inline-flex items-center gap-1.5 self-start md:self-auto px-4 py-2.5 rounded-full border border-editorial-primary/20 hover:border-editorial-primary/40 bg-editorial-bg text-[10px] uppercase tracking-wider font-bold text-editorial-primary hover:text-editorial-dark transition cursor-pointer"
-                  >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    New operator
-                  </button>
-                )}
+                <h1 className="text-xl font-serif font-bold italic text-editorial-dark">
+                  {t("firstTimeOwnerSetupTitle")}
+                </h1>
               </div>
 
-              {/* Add User Profile Form */}
               <AnimatePresence>
-                {showAddForm && (
-                  <motion.form
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: "auto", opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    transition={{ duration: 0.3 }}
-                    onSubmit={handleCreateProfile}
-                    className="overflow-hidden bg-editorial-bg/50 border border-editorial-primary/10 rounded-2xl p-5 mb-8 space-y-4"
+                {errorBanner && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    className="relative z-10 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-center gap-2"
                   >
-                    <div className="flex justify-between items-center pb-2 border-b border-editorial-primary/5">
-                      <span className="text-[11px] font-sans uppercase font-bold tracking-widest text-editorial-dark">
-                        Create Operator Profile
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowAddForm(false)}
-                        className="text-[10px] uppercase font-sans font-bold tracking-wider text-stone-500 hover:text-stone-850 cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-                      <div className="space-y-1">
-                        <label className="text-[9px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">Name</label>
-                        <input
-                          type="text"
-                          required
-                          value={newUsername}
-                          onChange={(e) => setNewUsername(e.target.value)}
-                          placeholder="e.g., Kavin"
-                          maxLength={15}
-                          className="w-full text-xs font-serif bg-white border border-editorial-primary/10 rounded-lg p-2.5 text-editorial-dark focus:outline-none focus:border-editorial-primary"
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <label className="text-[9px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">Designation / Role</label>
-                        <select
-                          value={newRole}
-                          onChange={(e) => setNewRole(e.target.value)}
-                          className="w-full text-xs font-sans bg-white border border-editorial-primary/10 rounded-lg p-2.5 text-editorial-dark focus:outline-none"
-                        >
-                          <option value="Owner">Owner</option>
-                          <option value="Manager">Manager</option>
-                          <option value="Sales Staff">Sales Staff</option>
-                          <option value="Operator">Operator</option>
-                        </select>
-                      </div>
-
-                      <div className="space-y-1">
-                        <label className="text-[9px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">PIN (numbers only)</label>
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          pattern="[0-9]*"
-                          required
-                          maxLength={8}
-                          placeholder="e.g., 2026"
-                          value={newPin}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            if (val === "" || /^\d+$/.test(val)) {
-                              setNewPin(val);
-                            }
-                          }}
-                          className="w-full text-xs font-mono bg-white border border-editorial-primary/10 rounded-lg p-2.5 text-editorial-dark focus:outline-none focus:border-editorial-primary"
-                        />
-                      </div>
-
-                      <div className="space-y-2">
-                        <label className="text-[9px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80 block">Profile Stamp</label>
-                        <div className="flex gap-2.5 items-center mt-1">
-                          {avatarColors.map((col) => (
-                            <button
-                              key={col}
-                              type="button"
-                              onClick={() => setNewAvatarColor(col)}
-                              className={`w-6 h-6 rounded-full border transition-all relative ${
-                                newAvatarColor === col ? "border-editorial-dark scale-110 shadow-xs" : "border-transparent opacity-80"
-                              }`}
-                              style={{ backgroundColor: col }}
-                            >
-                              {newAvatarColor === col && (
-                                <span className="absolute inset-0 flex items-center justify-center text-[10px] text-white">✓</span>
-                              )}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      type="submit"
-                      className="w-full bg-editorial-primary hover:bg-editorial-dark text-white font-bold text-[10px] font-sans uppercase tracking-widest py-3 rounded-xl transition cursor-pointer shadow-xs"
-                    >
-                      Save Profile Card
-                    </button>
-                  </motion.form>
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+                    <span>{errorBanner}</span>
+                  </motion.div>
                 )}
               </AnimatePresence>
 
-              {/* Profiles Grid */}
-              <motion.div
-                variants={{
-                  hidden: { opacity: 0 },
-                  show: {
-                    opacity: 1,
-                    transition: {
-                      staggerChildren: 0.08
-                    }
-                  }
-                }}
-                initial="hidden"
-                animate="show"
-                className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5"
+              <div className="relative z-10 space-y-3.5">
+                <div>
+                  <label className="block text-xs font-sans font-semibold text-stone-600 mb-1.5">
+                    {t("ownerDisplayNameLabel")}
+                  </label>
+                  <input
+                    type="text"
+                    id="first-owner-name-input"
+                    required
+                    value={ownerName}
+                    onChange={(e) => setOwnerName(e.target.value)}
+                    placeholder={t("ownerDisplayNamePlaceholder")}
+                    className="w-full text-sm font-sans bg-stone-50 border border-stone-200 rounded-xl px-3.5 py-3 text-editorial-dark focus:bg-white focus:outline-none focus:border-emerald-500 transition-colors"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-sans font-semibold text-stone-600 mb-1.5">
+                    {t("createPinLabel")}
+                  </label>
+                  <input
+                    type="password"
+                    id="first-owner-pin-input"
+                    inputMode="numeric"
+                    maxLength={8}
+                    required
+                    value={newOwnerPin}
+                    onChange={(e) => setNewOwnerPin(e.target.value.replace(/\D/g, ""))}
+                    placeholder={t("pinPlaceholder")}
+                    className="w-full text-sm font-mono tracking-[0.25em] bg-stone-50 border border-stone-200 rounded-xl px-3.5 py-3 text-editorial-dark focus:bg-white focus:outline-none focus:border-emerald-500 transition-colors"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-sans font-semibold text-stone-600 mb-1.5">
+                    {t("confirmPinLabel")}
+                  </label>
+                  <input
+                    type="password"
+                    id="first-owner-confirm-pin-input"
+                    inputMode="numeric"
+                    maxLength={8}
+                    required
+                    value={confirmOwnerPin}
+                    onChange={(e) => setConfirmOwnerPin(e.target.value.replace(/\D/g, ""))}
+                    placeholder={t("pinPlaceholder")}
+                    className="w-full text-sm font-mono tracking-[0.25em] bg-stone-50 border border-stone-200 rounded-xl px-3.5 py-3 text-editorial-dark focus:bg-white focus:outline-none focus:border-emerald-500 transition-colors"
+                  />
+                </div>
+              </div>
+
+              <motion.button
+                type="submit"
+                id="create-first-owner-btn"
+                disabled={busy}
+                whileHover={{ scale: 1.015 }}
+                whileTap={{ scale: 0.975 }}
+                className="relative z-10 w-full py-3.5 px-5 rounded-2xl bg-emerald-950 hover:bg-emerald-900 disabled:opacity-60 text-white font-sans font-bold text-sm transition flex items-center justify-center gap-2 cursor-pointer shadow-[0_12px_28px_-10px_rgba(6,78,59,0.5)]"
               >
-                {users.map((u) => {
-                  const initials = u.username.slice(0, 2).toUpperCase();
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>{busy ? t("savingDots") : t("createOwnerAndEnterBtn")}</span>
+              </motion.button>
+            </motion.form>
+          ) : (
+            <motion.form
+              key="profile-pin-signin"
+              onPointerMove={handlePointerMove}
+              initial={{ opacity: 0, y: 16, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -12, scale: 0.985 }}
+              transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+              onSubmit={handlePinSignIn}
+              className="spotlight-surface w-full max-w-[34rem] bg-white/92 backdrop-blur-xl border border-emerald-950/10 rounded-[2rem] p-5 sm:p-8 shadow-[0_24px_60px_-20px_rgba(6,78,59,0.16)] space-y-5"
+            >
+              {/* Crisp compact heading */}
+              <div className="relative z-10 text-center">
+                <h1 className="text-xl sm:text-2xl font-serif font-bold italic text-editorial-dark tracking-tight">
+                  {t("verifiedOperatorSignIn")}
+                </h1>
+              </div>
+
+              {/* Operator Avatar Grid */}
+              <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-56 sm:max-h-48 overflow-y-auto pr-0.5">
+                {profiles.map((profile) => {
+                  const isSelected = profile.id === selectedProfileId;
+                  const isInactive = profile.active === false;
+                  const displayRole = profile.canonicalRole || profile.role;
                   return (
-                    <motion.div
-                      key={u.id}
-                      variants={{
-                        hidden: { opacity: 0, y: 15, scale: 0.97 },
-                        show: { opacity: 1, y: 0, scale: 1 }
-                      }}
-                      transition={{ type: "spring", stiffness: 180, damping: 18 }}
-                      whileHover={{ scale: 1.025, transition: { duration: 0.2 } }}
-                      whileTap={{ scale: 0.98 }}
-                      onClick={() => handleSelectUser(u)}
-                      className="group flex items-center gap-4 bg-editorial-bg hover:bg-white border-2 border-editorial-primary/5 hover:border-editorial-primary/30 p-4 rounded-2xl cursor-pointer transition-all duration-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.03)] flex-1 relative"
+                    <motion.button
+                      key={profile.id}
+                      type="button"
+                      data-profile-id={profile.id}
+                      onClick={() => handleSelectProfile(profile)}
+                      aria-pressed={isSelected}
+                      whileHover={{ y: -2 }}
+                      whileTap={{ scale: 0.965 }}
+                      className={`relative p-2.5 sm:p-3 rounded-2xl text-left transition-colors flex items-center gap-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                        isSelected
+                          ? "text-emerald-950"
+                          : "bg-stone-50/75 border border-stone-200/75 hover:bg-white hover:border-emerald-300/70"
+                      } ${isInactive ? "opacity-55" : ""}`}
                     >
+                      {isSelected && (
+                        <motion.span
+                          layoutId="active-profile-highlight"
+                          transition={PROFILE_SPRING}
+                          className="absolute inset-0 rounded-2xl bg-gradient-to-br from-emerald-50 to-white border-2 border-emerald-500 shadow-[0_8px_22px_-12px_rgba(16,185,129,0.5)] pointer-events-none"
+                        />
+                      )}
+
                       <div
-                        className="w-12 h-12 rounded-full flex items-center justify-center text-white font-bold font-sans text-sm shadow-xs shrink-0 overflow-hidden"
-                        style={{ backgroundColor: u.avatarImage ? undefined : u.avatarColor }}
+                        className={`relative z-10 w-10 h-10 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0 overflow-hidden transition-shadow ${
+                          isSelected ? "ring-2 ring-emerald-500/40 ring-offset-1" : ""
+                        }`}
+                        style={{
+                          backgroundColor: profile.avatarImage
+                            ? undefined
+                            : profile.avatarColor || "#065F46",
+                        }}
                       >
-                        {u.avatarImage ? (
-                          <img src={u.avatarImage} alt={u.username} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                        {profile.avatarImage ? (
+                          <img
+                            src={profile.avatarImage}
+                            alt={profile.username}
+                            className="w-full h-full object-cover"
+                            referrerPolicy="no-referrer"
+                          />
                         ) : (
-                          initials
+                          profile.username.slice(0, 2).toUpperCase()
                         )}
                       </div>
-                      <div className="min-w-0 pr-8">
-                        <h3 className="text-sm font-serif font-bold text-editorial-dark leading-tight truncate group-hover:text-editorial-primary">
-                          {u.username}
-                        </h3>
-                        <p className="text-[10px] font-sans uppercase tracking-wider text-editorial-primary/65 font-semibold mt-0.5">
-                          {u.role}
+
+                      <div className="relative z-10 min-w-0 flex-1">
+                        <p className="text-xs font-sans font-bold text-editorial-dark truncate">
+                          {profile.username}
                         </p>
+                        <p className="text-[11px] font-sans text-stone-500 truncate">
+                          {translateRole(displayRole, language)}
+                        </p>
+                        {isInactive && (
+                          <span className="inline-block text-[10px] font-bold text-red-600">
+                            {t("disabledLabel")}
+                          </span>
+                        )}
                       </div>
 
-                      {/* Delete icon - always visible, elegant high-contrast badge so it is never masked or missed */}
-                      {users.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={(e) => handleDeleteProfileClick(u, e)}
-                          title="Delete Profile Stamp"
-                          className="absolute right-3 top-3 p-1.5 rounded-full border border-red-200 bg-red-50 hover:bg-red-600 text-red-600 hover:text-white shadow-[0_2px_8px_rgba(239,68,68,0.12)] hover:shadow-[0_4px_12px_rgba(239,68,68,0.25)] transition-all duration-300 cursor-pointer z-20"
+                      {isSelected && (
+                        <motion.span
+                          initial={{ scale: 0 }}
+                          animate={{ scale: 1 }}
+                          transition={PROFILE_SPRING}
+                          className="relative z-10 w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0"
                         >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
+                          <Check className="w-3 h-3 stroke-[3]" />
+                        </motion.span>
                       )}
-                    </motion.div>
+                    </motion.button>
                   );
                 })}
+              </div>
+
+              {/* Error Banner */}
+              <AnimatePresence>
+                {errorBanner && (
+                  <motion.div
+                    id="signin-error-banner"
+                    initial={{ opacity: 0, y: -6, height: 0 }}
+                    animate={{ opacity: 1, y: 0, height: "auto" }}
+                    exit={{ opacity: 0, y: -6, height: 0 }}
+                    transition={{ duration: 0.18 }}
+                    className="relative z-10 overflow-hidden"
+                  >
+                    <div className="p-2.5 px-3.5 rounded-xl bg-red-50 border border-red-200/80 text-xs font-medium text-red-800 flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+                      <span>{errorBanner}</span>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Animated PIN Display + Accessible Input */}
+              <motion.div
+                key={`pin-shake-${shakeCount}`}
+                animate={shakeCount > 0 ? { x: [0, -10, 10, -7, 7, -3, 3, 0] } : { x: 0 }}
+                transition={{ duration: 0.42, ease: "easeOut" }}
+                className="relative z-10 space-y-3"
+              >
+                <div className="relative rounded-2xl bg-stone-50/90 border border-stone-200/90 focus-within:border-emerald-500 focus-within:bg-white focus-within:ring-4 focus-within:ring-emerald-500/10 transition-all px-12 py-3 flex items-center justify-center min-h-[54px]">
+                  {/* Interactive visual dots when hidden, clean digits when shown */}
+                  {!showPin && pinInput.length > 0 && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none flex items-center justify-center gap-2.5 flex-1 min-h-[28px]"
+                    >
+                      {Array.from({ length: slotCount }).map((_, idx) => {
+                        const filled = idx < pinInput.length;
+                        return (
+                          <motion.span
+                            key={idx}
+                            initial={false}
+                            animate={{
+                              scale: filled ? 1 : 0.85,
+                              opacity: filled ? 1 : 0.4,
+                            }}
+                            transition={{ type: "spring", stiffness: 520, damping: 24 }}
+                            className={`w-3.5 h-3.5 rounded-full transition-colors ${
+                              filled
+                                ? "bg-emerald-600 shadow-[0_0_12px_rgba(16,185,129,0.55)]"
+                                : "bg-stone-300"
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <input
+                    ref={pinInputRef}
+                    id="operator-pin-input"
+                    type={showPin ? "text" : "password"}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={MAX_PIN_LENGTH}
+                    disabled={cooldownRemaining > 0 || busy}
+                    value={pinInput}
+                    onChange={(e) => {
+                      setLocalError(null);
+                      setPinInput(e.target.value.replace(/\D/g, ""));
+                    }}
+                    placeholder={t("pinPlaceholder")}
+                    aria-label={t("enterSecurityPin")}
+                    className={`${
+                      !showPin && pinInput.length > 0
+                        ? "absolute inset-0 opacity-0 cursor-text"
+                        : "w-full text-center font-mono text-base font-bold tracking-[0.28em] text-editorial-dark bg-transparent focus:outline-none placeholder:tracking-normal placeholder:font-sans placeholder:font-medium placeholder:text-sm placeholder:text-stone-400 min-h-[28px]"
+                    }`}
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => setShowPin((v) => !v)}
+                    aria-label={showPin ? "Hide PIN" : "Show PIN"}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 z-10 p-1.5 rounded-lg text-stone-500 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
+                  >
+                    {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+
+                {/* Tactile On-Screen Numeric Keypad */}
+                <div className="grid grid-cols-3 gap-2 select-none" aria-label="PIN Keypad">
+                  {KEYPAD_KEYS.map((digit) => (
+                    <motion.button
+                      key={digit}
+                      type="button"
+                      disabled={cooldownRemaining > 0 || busy}
+                      onClick={() => handleAppendDigit(digit)}
+                      whileHover={{ scale: 1.03, backgroundColor: "rgba(236, 253, 245, 0.9)" }}
+                      whileTap={{ scale: 0.91 }}
+                      transition={{ duration: 0.1 }}
+                      className="h-12 rounded-2xl bg-stone-50/90 border border-stone-200/75 text-editorial-dark font-mono text-lg font-bold tabular-nums hover:border-emerald-300 disabled:opacity-40 cursor-pointer flex items-center justify-center transition-colors shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                    >
+                      {digit}
+                    </motion.button>
+                  ))}
+
+                  <motion.button
+                    type="button"
+                    disabled={cooldownRemaining > 0 || busy || pinInput.length === 0}
+                    onClick={handleClearPin}
+                    aria-label="Clear PIN"
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.91 }}
+                    transition={{ duration: 0.1 }}
+                    className="h-12 rounded-2xl bg-stone-50/70 border border-stone-200/60 text-stone-500 hover:text-stone-800 hover:bg-stone-100 disabled:opacity-35 cursor-pointer flex items-center justify-center transition-colors"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                  </motion.button>
+
+                  <motion.button
+                    type="button"
+                    disabled={cooldownRemaining > 0 || busy}
+                    onClick={() => handleAppendDigit("0")}
+                    whileHover={{ scale: 1.03, backgroundColor: "rgba(236, 253, 245, 0.9)" }}
+                    whileTap={{ scale: 0.91 }}
+                    transition={{ duration: 0.1 }}
+                    className="h-12 rounded-2xl bg-stone-50/90 border border-stone-200/75 text-editorial-dark font-mono text-lg font-bold tabular-nums hover:border-emerald-300 disabled:opacity-40 cursor-pointer flex items-center justify-center transition-colors shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                  >
+                    0
+                  </motion.button>
+
+                  <motion.button
+                    type="button"
+                    disabled={cooldownRemaining > 0 || busy || pinInput.length === 0}
+                    onClick={handleBackspace}
+                    aria-label="Backspace"
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.91 }}
+                    transition={{ duration: 0.1 }}
+                    className="h-12 rounded-2xl bg-stone-50/70 border border-stone-200/60 text-stone-500 hover:text-red-600 hover:bg-red-50/70 disabled:opacity-35 cursor-pointer flex items-center justify-center transition-colors"
+                  >
+                    <Delete className="w-4 h-4" />
+                  </motion.button>
+                </div>
               </motion.div>
 
-              {/* Footer instruction */}
-              <div className="text-center text-[10px] text-editorial-primary/60 font-sans tracking-widest uppercase mt-12 border-t border-editorial-primary/5 pt-6">
-                Protected Local Ledger Console &bull; Max 10 Operators
-              </div>
-            </motion.div>
-          ) : (
-            <motion.div
-              key="pin-authenticator"
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              transition={{ duration: 0.3 }}
-              className="w-full max-w-sm bg-white border border-editorial-primary/10 rounded-3xl p-8 shadow-[0_8px_30px_rgb(0,0,0,0.03)]"
-            >
-              {/* Back Header */}
-              <div className="flex items-center justify-between mb-6">
-                <button
-                  type="button"
-                  onClick={handleBackToProfiles}
-                  className="inline-flex items-center gap-1.5 text-[10px] uppercase font-sans font-bold tracking-wider text-editorial-primary hover:text-editorial-dark cursor-pointer transition"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  Profiles
-                </button>
-                <span className="text-[9px] uppercase font-sans tracking-widest font-bold text-editorial-primary/40 bg-editorial-bg px-2 py-1 rounded">
-                  Operator Login
-                </span>
-              </div>
-
-              {/* Core User Identity header inside PIN Authenticator */}
-              <div className="text-center mb-6">
-                <div
-                  className="w-16 h-16 rounded-full flex items-center justify-center text-white font-bold font-sans text-xl shadow-xs mx-auto mb-3 overflow-hidden"
-                  style={{ backgroundColor: selectedUser.avatarImage ? undefined : selectedUser.avatarColor }}
-                >
-                  {selectedUser.avatarImage ? (
-                    <img src={selectedUser.avatarImage} alt={selectedUser.username} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                  ) : (
-                    selectedUser.username.slice(0, 2).toUpperCase()
-                  )}
-                </div>
-                <h3 className="text-lg font-serif font-bold text-editorial-dark">
-                  Welcome back, {selectedUser.username}
-                </h3>
-                <p className="text-[10px] font-sans uppercase tracking-widest text-editorial-primary/70 font-semibold">
-                  {selectedUser.role}
-                </p>
-              </div>
-
-              {/* Masked PIN Dot Fields */}
-              <div className="space-y-2 mb-6">
-                <div className="flex items-center justify-center gap-3">
-                  {Array.from({ length: Math.max(4, selectedUser.pin.length) }).map((_, idx) => {
-                    const isFilled = idx < pinInput.length;
-                    return (
-                      <div
-                        key={idx}
-                        className={`w-3.5 h-3.5 rounded-full border transition-all duration-150 ${
-                          isFilled
-                            ? "bg-editorial-primary border-editorial-primary scale-110"
-                            : "bg-stone-50 border-stone-300"
-                        }`}
-                      />
-                    );
-                  })}
-                </div>
-                {errorMessage ? (
-                  <p className="text-[11px] text-red-600 font-sans text-center font-semibold mt-1">
-                    {errorMessage}
-                  </p>
-                ) : (
-                  <p className="text-[10px] font-serif italic text-stone-500 text-center">
-                    Type your numeric passcode (e.g., Stalwart: 2004, Owner: 1977, Manager: 1234, Assistant: 1111)
-                  </p>
-                )}
-              </div>
-
-              {/* Interactive Keypad for Click / Touch usage */}
-              <div className="grid grid-cols-3 gap-3 mb-6" id="numpad-grid">
-                {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((num) => (
-                  <button
-                    key={num}
-                    type="button"
-                    onClick={() => handlePinKeyPress(num)}
-                    className="h-14 font-mono text-base font-bold text-editorial-dark bg-editorial-bg hover:bg-editorial-accent/15 border border-editorial-primary/5 hover:border-editorial-primary/20 rounded-xl transition cursor-pointer"
-                  >
-                    {num}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={handleClearPin}
-                  className="h-14 text-[10px] uppercase font-sans font-bold tracking-widest text-editorial-primary bg-editorial-bg hover:bg-stone-100 border border-editorial-primary/5 rounded-xl transition cursor-pointer"
-                >
-                  Clear
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handlePinKeyPress("0")}
-                  className="h-14 font-mono text-base font-bold text-editorial-dark bg-editorial-bg hover:bg-editorial-accent/15 border border-editorial-primary/5 rounded-xl transition cursor-pointer"
-                >
-                  0
-                </button>
-                <button
-                  type="button"
-                  onClick={handleBackspace}
-                  className="h-14 text-[10px] uppercase font-sans font-bold tracking-widest text-editorial-primary bg-editorial-bg hover:bg-stone-100 border border-editorial-primary/5 rounded-xl transition cursor-pointer flex items-center justify-center"
-                >
-                  Back
-                </button>
-              </div>
-
-              {/* Login Action Button */}
-              <button
-                type="button"
-                onClick={handleSubmitPin}
-                disabled={pinInput.length < 4}
-                className={`w-full py-3.5 rounded-full font-bold text-xs uppercase tracking-widest transition flex items-center justify-center gap-2 cursor-pointer shadow-sm ${
-                  pinInput.length < 4
-                    ? "bg-stone-200 text-stone-400 cursor-not-allowed border border-stone-300/30"
-                    : "bg-editorial-primary hover:bg-editorial-dark text-white"
-                }`}
+              {/* Crisp Primary Sign-In Action */}
+              <motion.button
+                type="submit"
+                id="pin-signin-submit-btn"
+                disabled={busy || cooldownRemaining > 0 || !selectedProfile || pinInput.trim().length === 0}
+                whileHover={
+                  !busy && cooldownRemaining === 0 && pinInput.length > 0 ? { scale: 1.015 } : undefined
+                }
+                whileTap={
+                  !busy && cooldownRemaining === 0 && pinInput.length > 0 ? { scale: 0.975 } : undefined
+                }
+                className="group relative z-10 w-full py-3.5 px-6 rounded-2xl bg-emerald-950 hover:bg-emerald-900 disabled:bg-stone-200 disabled:text-stone-500 text-white font-sans font-bold text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed shadow-[0_12px_28px_-10px_rgba(6,78,59,0.5)] disabled:shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
               >
-                <KeyRound className="w-3.5 h-3.5" />
-                Unlock Ledger
-              </button>
-            </motion.div>
+                {busy ? (
+                  <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                )}
+                <span>{busy ? t("signingIn") : t("signInWithPinBtn")}</span>
+                {!busy && (
+                  <ArrowRight className="w-4 h-4 shrink-0 transition-transform duration-200 group-hover:translate-x-1" />
+                )}
+              </motion.button>
+            </motion.form>
           )}
         </AnimatePresence>
       </main>
-
-      {/* Profile Deletion Custom Modal */}
-      <AnimatePresence>
-        {profileToDelete && (
-          <div key="delete-profile-modal" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-editorial-dark/60 backdrop-blur-xs select-none">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              className="w-full max-w-sm bg-white border border-editorial-primary/15 rounded-3xl p-6 shadow-xl text-center"
-            >
-              <div className="w-12 h-12 rounded-full bg-red-50 text-red-600 flex items-center justify-center mx-auto mb-4">
-                <Trash2 className="w-6 h-6" />
-              </div>
-              <h3 className="text-lg font-serif font-bold text-editorial-dark">
-                Delete Operator Profile
-              </h3>
-              <p className="text-xs text-stone-500 font-serif italic mt-1.5">
-                Are you sure you want to delete the operator profile for <span className="font-sans font-bold text-editorial-dark not-italic">{profileToDelete.username} ({profileToDelete.role})</span>?
-              </p>
-              <p className="text-[10px] text-red-700 font-sans font-bold uppercase tracking-wider mt-3">
-                This operator won't be able to log in.
-              </p>
-
-              <div className="mt-6 flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => setProfileToDelete(null)}
-                  className="flex-1 py-3 text-[10px] uppercase tracking-wider font-sans font-bold rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 transition cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={confirmDeleteProfile}
-                  className="flex-1 py-3 text-[10px] uppercase tracking-wider font-sans font-bold rounded-xl bg-red-600 hover:bg-red-700 text-white transition cursor-pointer shadow-xs"
-                >
-                  Yes, Delete
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* Elegant minimalist bottom bar */}
-      <footer className="text-center font-sans text-[9px] uppercase tracking-[0.3em] text-editorial-primary/50 py-4 mt-8">
-        Devakusuma Gardens Farm OS v2.1 &bull; Locally Encrypted Passcodes
-      </footer>
     </div>
   );
 }

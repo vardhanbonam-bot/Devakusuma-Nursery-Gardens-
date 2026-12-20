@@ -1,11 +1,17 @@
 // Devakusuma Farm OS - Progressive Web App Service Worker
-const CACHE_NAME = "devakusuma-cache-v4";
+const CACHE_NAME = "devakusuma-cache-v5";
 const ASSETS_TO_CACHE = [
   "/",
   "/index.html",
   "/manifest.json",
   "/icon.svg",
-  "/logo.svg"
+  "/logo.svg",
+  "/favicon.png",
+  "/apple-touch-icon.png",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/icon-maskable-192.png",
+  "/icon-maskable-512.png"
 ];
 
 // Installs the service worker and caches basic entry shells

@@ -1,120 +1,156 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512" fill="none">
   <defs>
-    <!-- Background Gradient for rich botanical luxury feel -->
-    <linearGradient id="bg-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#14261C" />
-      <stop offset="100%" stop-color="#09140E" />
+    <radialGradient id="obsidian-depth" gradientUnits="userSpaceOnUse" cx="32" cy="22" r="42">
+      <stop offset="0%" stop-color="#151A16" />
+      <stop offset="70%" stop-color="#080A08" />
+      <stop offset="100%" stop-color="#010201" />
+    </radialGradient>
+
+    <linearGradient id="metallic-rim" gradientUnits="userSpaceOnUse" x1="2" y1="2" x2="62" y2="62">
+      <stop offset="0%" stop-color="#4B584E" />
+      <stop offset="30%" stop-color="#171C18" />
+      <stop offset="70%" stop-color="#060806" />
+      <stop offset="100%" stop-color="#333C35" />
     </linearGradient>
 
-    <!-- Leaf Gradients -->
-    <!-- Rich emerald leaf -->
-    <linearGradient id="leaf-emerald" x1="0%" y1="100%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#0E6441" />
-      <stop offset="100%" stop-color="#1FD186" />
-    </linearGradient>
-    
-    <!-- Soft jade/mint leaf -->
-    <linearGradient id="leaf-jade" x1="0%" y1="100%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#1C4B3E" />
-      <stop offset="100%" stop-color="#4E9F7B" />
+    <radialGradient id="left-glow-split" gradientUnits="userSpaceOnUse" cx="20" cy="32" r="24">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="right-glow-split" gradientUnits="userSpaceOnUse" cx="44" cy="32" r="24">
+      <stop offset="0%" stop-color="#064E3B" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#064E3B" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="neon-brown-trunk" gradientUnits="userSpaceOnUse" x1="32" y1="44" x2="32" y2="14">
+      <stop offset="0%" stop-color="#78350F" />
+      <stop offset="50%" stop-color="#B45309" />
+      <stop offset="100%" stop-color="#F59E0B" />
     </linearGradient>
 
-    <!-- Divine golden blossom/leaf -->
-    <linearGradient id="divine-gold" x1="0%" y1="100%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#BF8A10" />
-      <stop offset="50%" stop-color="#EAA81D" />
-      <stop offset="100%" stop-color="#FCE16C" />
+    <linearGradient id="neon-brown-pot" gradientUnits="userSpaceOnUse" x1="25" y1="52" x2="39" y2="44">
+      <stop offset="0%" stop-color="#92400E" />
+      <stop offset="100%" stop-color="#D97706" />
     </linearGradient>
 
-    <!-- Pot gradient -->
-    <linearGradient id="pot-grad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#EAE3D2" />
-      <stop offset="100%" stop-color="#C5BAA2" />
+    <linearGradient id="neon-green-left" gradientUnits="userSpaceOnUse" x1="20" y1="42" x2="34" y2="4">
+      <stop offset="0%" stop-color="#10B981" />
+      <stop offset="100%" stop-color="#34D399" />
     </linearGradient>
 
-    <!-- Shadows -->
-    <filter id="soft-shadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="12" stdDeviation="10" flood-color="#000000" flood-opacity="0.35" />
+    <linearGradient id="neon-green-right" gradientUnits="userSpaceOnUse" x1="44" y1="42" x2="30" y2="10">
+      <stop offset="0%" stop-color="#059669" />
+      <stop offset="100%" stop-color="#6EE7B7" />
+    </linearGradient>
+
+    <linearGradient id="glass-reflection" gradientUnits="userSpaceOnUse" x1="32" y1="4" x2="32" y2="20">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16" />
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0.02" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+
+    <filter id="neon-glow-heavy" filterUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <feGaussianBlur stdDeviation="1.15" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
     </filter>
-    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
-      <feGaussianBlur stdDeviation="6" result="blur" />
-      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+
+    <filter id="neon-glow-soft" filterUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <feGaussianBlur stdDeviation="0.55" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
     </filter>
+
+    <clipPath id="badge-clip">
+      <circle cx="32" cy="32" r="28.2" />
+    </clipPath>
   </defs>
 
-  <!-- Full bleed background so there are no awkward white corners on any mobile OS! -->
-  <rect width="512" height="512" fill="url(#bg-grad)" />
+  <!-- 3D Sign Badge Base (matches NeonPlantLogo exactly) -->
+  <circle cx="32" cy="32" r="30" fill="url(#metallic-rim)" />
+  <circle cx="32" cy="32" r="28.2" fill="url(#obsidian-depth)" />
 
-  <!-- Subtle grid pattern in background for tech/organic crossover -->
-  <g opacity="0.04" stroke="#FFFFFF" stroke-width="1">
-    <line x1="64" y1="0" x2="64" y2="512" />
-    <line x1="128" y1="0" x2="128" y2="512" />
-    <line x1="192" y1="0" x2="192" y2="512" />
-    <line x1="256" y1="0" x2="256" y2="512" />
-    <line x1="320" y1="0" x2="320" y2="512" />
-    <line x1="384" y1="0" x2="384" y2="512" />
-    <line x1="448" y1="0" x2="448" y2="512" />
-    
-    <line x1="0" y1="64" x2="512" y2="64" />
-    <line x1="0" y1="128" x2="512" y2="128" />
-    <line x1="0" y1="192" x2="512" y2="192" />
-    <line x1="0" y1="256" x2="512" y2="256" />
-    <line x1="0" y1="320" x2="512" y2="320" />
-    <line x1="0" y1="384" x2="512" y2="384" />
-    <line x1="0" y1="448" x2="512" y2="448" />
-  </g>
+  <g clip-path="url(#badge-clip)">
+    <!-- Split-Circle Background Glow -->
+    <path d="M 32 3.8 A 28.2 28.2 0 0 0 32 60.2 Z" fill="url(#left-glow-split)" />
+    <path d="M 32 3.8 A 28.2 28.2 0 0 1 32 60.2 Z" fill="url(#right-glow-split)" />
 
-  <!-- Stylized plant group with shadow -->
-  <g filter="url(#soft-shadow)">
-    
-    <!-- THE PLANT -->
-    <!-- Main stem -->
-    <path d="M256 360 C256 280 236 210 262 120" fill="none" stroke="#228F5A" stroke-width="10" stroke-linecap="round" />
-    <!-- Secondary shoot -->
-    <path d="M250 280 C210 260 190 220 180 180" fill="none" stroke="#166B41" stroke-width="6" stroke-linecap="round" />
-    
-    <!-- LEFT LEAF (Jade Green) -->
-    <!-- Beautiful organic curve -->
-    <path d="M180 180 C150 140 160 90 210 110 C210 140 200 170 180 180 Z" fill="url(#leaf-jade)" />
-    <!-- Center leaf line -->
-    <path d="M180 180 Q190 140 210 110" fill="none" stroke="#0F2E23" stroke-width="2" opacity="0.4" />
+    <!-- Inner hairline ring -->
+    <circle cx="32" cy="32" r="26.8" stroke="#10B981" stroke-width="0.6" stroke-opacity="0.22" />
 
-    <!-- RIGHT LEAF (Vibrant Emerald) -->
-    <path d="M260 210 C310 190 340 140 330 100 C290 100 270 150 260 210 Z" fill="url(#leaf-emerald)" />
-    <!-- Center leaf line -->
-    <path d="M260 210 Q290 140 330 100" fill="none" stroke="#0D462D" stroke-width="2" opacity="0.4" />
+    <!-- Ambient neon glow layer behind the plant -->
+    <g filter="url(#neon-glow-heavy)">
+      <!-- Braided Winding Stem -->
+      <path
+        d="M 32 44 C 32 38, 29 36, 32 30 C 35 24, 29 22, 32 14"
+        fill="none"
+        stroke="url(#neon-brown-trunk)"
+        stroke-width="2.1"
+        stroke-linecap="round"
+      />
+      <path
+        d="M 32 44 C 32 38, 35 36, 32 30 C 29 24, 35 22, 32 14"
+        fill="none"
+        stroke="url(#neon-green-left)"
+        stroke-width="1.2"
+        stroke-linecap="round"
+        stroke-opacity="0.88"
+      />
 
-    <!-- TOP DIVINE BLOSSOM / GOLDEN LEAF (Devakusuma highlight) -->
-    <g filter="url(#glow)">
-      <!-- Golden leaf pointing up/right -->
-      <path d="M262 120 C270 70 310 40 315 10 C275 20 260 70 262 120 Z" fill="url(#divine-gold)" />
-      <path d="M262 120 Q280 65 315 10" fill="none" stroke="#5C4103" stroke-width="2" opacity="0.3" />
-      
-      <!-- Small companion gold leaf -->
-      <path d="M250 150 C230 110 220 90 240 70 C250 85 255 125 250 150 Z" fill="url(#divine-gold)" opacity="0.9" />
+      <!-- Bottom Leaf Pair -->
+      <path d="M 31 41 C 26 41, 23 37, 24 34 C 27 34, 30 38, 31 41 Z" fill="url(#neon-green-left)" fill-opacity="0.14" stroke="url(#neon-green-left)" stroke-width="1.4" stroke-linejoin="round" />
+      <path d="M 29.5 39.5 C 26.5 39.5, 25 37.5, 25.5 35.5 C 27 35.5, 29 37.5, 29.5 39.5 Z" fill="none" stroke="#A7F3D0" stroke-width="0.8" stroke-opacity="0.9" />
+
+      <path d="M 33 41 C 38 41, 41 37, 40 34 C 37 34, 34 38, 33 41 Z" fill="url(#neon-green-right)" fill-opacity="0.14" stroke="url(#neon-green-right)" stroke-width="1.4" stroke-linejoin="round" />
+      <path d="M 34.5 39.5 C 37.5 39.5, 39 37.5, 38.5 35.5 C 37 35.5, 35 37.5, 34.5 39.5 Z" fill="none" stroke="#A7F3D0" stroke-width="0.8" stroke-opacity="0.9" />
+
+      <!-- Middle Leaf Pair -->
+      <path d="M 31 31 C 24 32, 19 28, 20 23 C 24 23, 29 27, 31 31 Z" fill="url(#neon-green-left)" fill-opacity="0.16" stroke="url(#neon-green-left)" stroke-width="1.55" stroke-linejoin="round" />
+      <path d="M 29 29 C 24.5 29.5, 21.5 27, 22 24.5 C 24.5 24.5, 27.5 27, 29 29 Z" fill="none" stroke="#6EE7B7" stroke-width="0.85" />
+
+      <path d="M 33 31 C 40 32, 45 28, 44 23 C 40 23, 35 27, 33 31 Z" fill="url(#neon-green-right)" fill-opacity="0.16" stroke="url(#neon-green-right)" stroke-width="1.55" stroke-linejoin="round" />
+      <path d="M 35 29 C 39.5 29.5, 42.5 27, 42 24.5 C 39.5 24.5, 36.5 27, 35 29 Z" fill="none" stroke="#6EE7B7" stroke-width="0.85" />
+
+      <!-- Upper-Middle Leaf Pair -->
+      <path d="M 31 21 C 24 21.5, 20 16.5, 22 11.5 C 25.5 12.5, 29 17.5, 31 21 Z" fill="url(#neon-green-left)" fill-opacity="0.16" stroke="url(#neon-green-left)" stroke-width="1.55" stroke-linejoin="round" />
+      <path d="M 29 19 C 24.5 19.2, 22 16, 23 13 C 25.5 13.5, 27.8 17, 29 19 Z" fill="none" stroke="#34D399" stroke-width="0.85" />
+
+      <path d="M 33 21 C 40 21.5, 44 16.5, 42 11.5 C 38.5 12.5, 35 17.5, 33 21 Z" fill="url(#neon-green-right)" fill-opacity="0.16" stroke="url(#neon-green-right)" stroke-width="1.55" stroke-linejoin="round" />
+      <path d="M 35 19 C 39.5 19.2, 42 16, 41 13 C 38.5 13.5, 36.2 17, 35 19 Z" fill="none" stroke="#34D399" stroke-width="0.85" />
+
+      <!-- Top Crowning Leaf -->
+      <path d="M 32 14 C 29.5 11, 29.5 7, 32 4 C 34.5 7, 34.5 11, 32 14 Z" fill="url(#neon-green-left)" fill-opacity="0.2" stroke="url(#neon-green-left)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M 32 11.5 C 30.5 9.5, 30.5 7, 32 5 C 33.5 7, 33.5 9.5, 32 11.5 Z" fill="none" stroke="#A7F3D0" stroke-width="0.95" />
     </g>
 
-    <!-- CELESTIAL ELEMENTS (Glowing divine sparkles) -->
-    <path d="M140 100 L145 115 L160 120 L145 125 L140 140 L135 125 L120 120 L135 115 Z" fill="#FCE16C" opacity="0.8" />
-    <path d="M370 180 L373 190 L383 193 L373 196 L370 206 L367 196 L357 193 L367 190 Z" fill="#FCE16C" opacity="0.9" />
-    <circle cx="210" cy="60" r="4" fill="#FFFFFF" opacity="0.8" />
-    <circle cx="340" cy="240" r="3" fill="#FCE16C" opacity="0.7" />
+    <!-- Geometric Trapezoidal Pot -->
+    <g filter="url(#neon-glow-soft)">
+      <path
+        d="M 27 52 L 37 52 L 39 44 L 25 44 Z"
+        fill="#090B09"
+        stroke="url(#neon-brown-pot)"
+        stroke-width="1.5"
+        stroke-linejoin="round"
+      />
+      <line
+        x1="24.2" y1="44" x2="39.8" y2="44"
+        stroke="#F59E0B"
+        stroke-width="1.3"
+        stroke-linecap="round"
+      />
+    </g>
 
-    <!-- CERAMIC POT -->
-    <!-- Soil -->
-    <ellipse cx="256" cy="345" rx="72" ry="12" fill="#1C160E" />
-    
-    <!-- Pot Rim -->
-    <path d="M176 340 C176 335 336 335 336 340 L330 355 C330 358 182 358 182 355 Z" fill="url(#pot-grad)" stroke="#112217" stroke-width="3" />
-    
-    <!-- Pot Body -->
-    <path d="M182 355 L196 425 C198 433 206 440 216 440 L296 440 C306 440 314 433 316 425 L330 355" fill="url(#pot-grad)" stroke="#112217" stroke-width="3" stroke-linejoin="round" />
-    
-    <!-- Elegant minimal line pattern on pot -->
-    <path d="M220 380 Q256 385 292 380" fill="none" stroke="#112217" stroke-width="2" opacity="0.3" stroke-linecap="round" />
-    <path d="M230 405 Q256 410 282 405" fill="none" stroke="#112217" stroke-width="2" opacity="0.3" stroke-linecap="round" />
+    <!-- Curved Glass Highlight -->
+    <path d="M 5 20 C 7 10, 16 4, 32 4 C 48 4, 57 10, 59 20 C 51 12, 42 8, 32 8 C 22 8, 13 12, 5 20 Z" fill="url(#glass-reflection)" />
+
+    <!-- Ambient neon spore particles -->
+    <circle cx="16" cy="18" r="0.6" fill="#6EE7B7" />
+    <circle cx="48" cy="18" r="0.5" fill="#FBBF24" />
+    <circle cx="21" cy="8" r="0.7" fill="#FBBF24" />
+    <circle cx="43" cy="8" r="0.6" fill="#10B981" />
   </g>
-
-  <!-- Circular highlight flare -->
-  <circle cx="256" cy="256" r="230" fill="none" stroke="#FFFFFF" stroke-width="1.5" opacity="0.08" />
 </svg>

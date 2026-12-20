@@ -1,0 +1,502 @@
+rules_version = '2';
+
+// Post-Bootstrap Production Rules:
+// Deploy this version after the initial Owner account has been claimed and verified,
+// completely removing the one-time Owner bootstrap write path from Firestore Security Rules.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-:]+$');
+    }
+
+    function isValidEmailKey(emailKey) {
+      return emailKey is string
+        && emailKey.size() >= 3
+        && emailKey.size() <= 160
+        && !emailKey.matches('.*/.*')
+        && emailKey == emailKey.lower();
+    }
+
+    function isVerifiedAuth() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3;
+    }
+
+    function callerEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function authUserDocExists() {
+      return exists(/databases/$(database)/documents/authUsers/$(request.auth.uid));
+    }
+
+    function authUserData() {
+      return get(/databases/$(database)/documents/authUsers/$(request.auth.uid)).data;
+    }
+
+    function isActiveOperator() {
+      return isVerifiedAuth()
+        && authUserDocExists()
+        && authUserData().active == true
+        && authUserData().role in ['Owner', 'Manager', 'Sales Staff', 'Viewer'];
+    }
+
+    function isOwner() {
+      return isActiveOperator() && authUserData().role == 'Owner';
+    }
+
+    function isOwnerOrManager() {
+      return isActiveOperator() && authUserData().role in ['Owner', 'Manager'];
+    }
+
+    function isOwnerOrManagerOrSalesStaff() {
+      return isActiveOperator() && authUserData().role in ['Owner', 'Manager', 'Sales Staff'];
+    }
+
+    function isSalesStaffOnly() {
+      return isActiveOperator() && authUserData().role == 'Sales Staff';
+    }
+
+    function isNonNegNumber(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidAuthUser(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'active', 'linkedProfileId', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == uid && data.uid.size() <= 128
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160 && data.email == data.email.lower()
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.role in ['Owner', 'Manager', 'Sales Staff', 'Viewer']
+        && data.active is bool
+        && isOptString(data, 'linkedProfileId', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOperatorInvite(data, emailKey) {
+      return data.keys().hasAll(['emailLower', 'role', 'status', 'invitedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['emailLower', 'role', 'linkedProfileId', 'status', 'invitedByUid', 'claimedByUid', 'createdAt', 'updatedAt'])
+        && data.emailLower is string && data.emailLower == emailKey && data.emailLower.size() <= 160
+        && data.role in ['Owner', 'Manager', 'Sales Staff', 'Viewer']
+        && data.status in ['pending', 'claimed', 'revoked']
+        && data.invitedByUid is string && data.invitedByUid.size() >= 1 && data.invitedByUid.size() <= 128
+        && isOptString(data, 'linkedProfileId', 128)
+        && isOptString(data, 'claimedByUid', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNurseryUser(data) {
+      return data.keys().hasAll(['username', 'role', 'avatarColor'])
+        && data.keys().hasOnly([
+          'id', 'username', 'role', 'canonicalRole', 'pin', 'email',
+          'linkedAuthUid', 'migrationStatus', 'authTestedAt', 'active',
+          'avatarColor', 'avatarImage'
+        ])
+        && isOptString(data, 'id', 128)
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 100
+        && data.role is string && data.role.size() >= 1 && data.role.size() <= 60
+        && (!('canonicalRole' in data) || data.canonicalRole in ['Owner', 'Manager', 'Sales Staff', 'Viewer'])
+        && isOptString(data, 'pin', 16)
+        && isOptString(data, 'email', 160)
+        && isOptString(data, 'linkedAuthUid', 128)
+        && (!('migrationStatus' in data) || data.migrationStatus in ['legacy_pin', 'linked_pending_test', 'verified_migrated'])
+        && isOptString(data, 'authTestedAt', 64)
+        && (!('active' in data) || data.active is bool)
+        && data.avatarColor is string && data.avatarColor.size() >= 1 && data.avatarColor.size() <= 24
+        && isOptString(data, 'avatarImage', 980000);
+    }
+
+    function isValidInventoryItem(data) {
+      return data.keys().hasAll(['plantName', 'plantSize', 'quantityAvailable', 'sellingPrice'])
+        && data.keys().hasOnly(['id', 'plantName', 'variety', 'plantSize', 'quantityAvailable', 'sellingPrice'])
+        && isOptString(data, 'id', 128)
+        && data.plantName is string && data.plantName.size() >= 1 && data.plantName.size() <= 160
+        && isOptString(data, 'variety', 120)
+        && data.plantSize is string && data.plantSize.size() >= 1 && data.plantSize.size() <= 80
+        && isNonNegNumber(data.quantityAvailable)
+        && isNonNegNumber(data.sellingPrice);
+    }
+
+    function isValidPurchaseRecord(data) {
+      return data.keys().hasAll(['purchaseDate', 'supplierName', 'plantName', 'plantSize', 'quantityPurchased', 'costPerUnit', 'totalPurchaseCost'])
+        && data.keys().hasOnly([
+          'id', 'purchaseDate', 'supplierName', 'plantName', 'variety', 'plantSize',
+          'quantityPurchased', 'costPerUnit', 'totalPurchaseCost', 'amountPaid',
+          'balancePayable', 'paymentStatus', 'paymentMode', 'paymentVerified', 'updatedAt'
+        ])
+        && isOptString(data, 'id', 128)
+        && data.purchaseDate is string && data.purchaseDate.size() >= 4 && data.purchaseDate.size() <= 32
+        && data.supplierName is string && data.supplierName.size() <= 160
+        && data.plantName is string && data.plantName.size() >= 1 && data.plantName.size() <= 160
+        && isOptString(data, 'variety', 120)
+        && data.plantSize is string && data.plantSize.size() >= 1 && data.plantSize.size() <= 80
+        && isNonNegNumber(data.quantityPurchased)
+        && isNonNegNumber(data.costPerUnit)
+        && isNonNegNumber(data.totalPurchaseCost)
+        && (!('amountPaid' in data) || isNonNegNumber(data.amountPaid))
+        && (!('balancePayable' in data) || isNonNegNumber(data.balancePayable))
+        && (!('paymentStatus' in data) || data.paymentStatus in ['Paid', 'Partial', 'Unpaid'])
+        && isOptString(data, 'paymentMode', 40)
+        && (!('paymentVerified' in data) || data.paymentVerified is bool)
+        && isOptString(data, 'updatedAt', 64);
+    }
+
+    function isValidSalesRecord(data) {
+      return data.keys().hasAll(['invoiceNumber', 'saleDate', 'customerName', 'totalSaleValue'])
+        && data.keys().hasOnly([
+          'id', 'invoiceNumber', 'saleDate', 'customerName', 'totalSaleValue',
+          'status', 'subtotal', 'discountAmount', 'amountReceived', 'balanceDue',
+          'paymentStatus', 'paymentMode', 'paymentVerified', 'offlinePendingSync',
+          'cancelledAt', 'cancelledBy', 'cancellationReason', 'stockRestored',
+          'items', 'plantName', 'variety', 'plantSize', 'quantitySold', 'sellingPrice',
+          'sellerName', 'createdAt', 'updatedAt'
+        ])
+        && isOptString(data, 'id', 128)
+        && data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 64
+        && data.saleDate is string && data.saleDate.size() >= 4 && data.saleDate.size() <= 32
+        && data.customerName is string && data.customerName.size() <= 160
+        && isNonNegNumber(data.totalSaleValue)
+        && (!('status' in data) || data.status in ['active', 'cancelled'])
+        && (!('subtotal' in data) || isNonNegNumber(data.subtotal))
+        && (!('discountAmount' in data) || isNonNegNumber(data.discountAmount))
+        && (!('amountReceived' in data) || isNonNegNumber(data.amountReceived))
+        && (!('balanceDue' in data) || isNonNegNumber(data.balanceDue))
+        && (!('paymentStatus' in data) || data.paymentStatus in ['Paid', 'Partial', 'Unpaid'])
+        && isOptString(data, 'paymentMode', 40)
+        && (!('paymentVerified' in data) || data.paymentVerified is bool)
+        && (!('offlinePendingSync' in data) || data.offlinePendingSync is bool)
+        && isOptString(data, 'cancelledAt', 64)
+        && isOptString(data, 'cancelledBy', 120)
+        && isOptString(data, 'cancellationReason', 300)
+        && (!('stockRestored' in data) || data.stockRestored is bool)
+        && (!('items' in data) || (data.items is list && data.items.size() > 0 && data.items.size() <= 100 && data.items[0] is map))
+        && isOptString(data, 'plantName', 160)
+        && isOptString(data, 'variety', 120)
+        && isOptString(data, 'plantSize', 80)
+        && (!('quantitySold' in data) || isNonNegNumber(data.quantitySold))
+        && (!('sellingPrice' in data) || isNonNegNumber(data.sellingPrice))
+        && isOptString(data, 'sellerName', 120)
+        && isOptString(data, 'createdAt', 64)
+        && isOptString(data, 'updatedAt', 64);
+    }
+
+    function isValidExpenseRecord(data) {
+      return data.keys().hasAll(['date', 'category', 'amount', 'paymentMode'])
+        && data.keys().hasOnly([
+          'id', 'date', 'category', 'subcategory', 'description',
+          'amount', 'paymentMode', 'paidTo', 'linkedPurchaseId',
+          'createdAt', 'updatedAt'
+        ])
+        && isOptString(data, 'id', 128)
+        && data.date is string && data.date.size() >= 4 && data.date.size() <= 32
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && isOptString(data, 'subcategory', 80)
+        && isOptString(data, 'description', 500)
+        && isNonNegNumber(data.amount)
+        && data.paymentMode is string && data.paymentMode.size() >= 1 && data.paymentMode.size() <= 40
+        && isOptString(data, 'paidTo', 160)
+        && isOptString(data, 'linkedPurchaseId', 128)
+        && isOptString(data, 'createdAt', 64)
+        && isOptString(data, 'updatedAt', 64);
+    }
+
+    function isValidExpenseCategory(data) {
+      return data.keys().hasAll(['name'])
+        && data.keys().hasOnly(['id', 'name'])
+        && isOptString(data, 'id', 128)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80;
+    }
+
+    function isValidExpenseSubcategory(data) {
+      return data.keys().hasAll(['categoryName', 'name'])
+        && data.keys().hasOnly(['id', 'categoryName', 'name'])
+        && isOptString(data, 'id', 128)
+        && data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 80
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80;
+    }
+
+    function isValidStockAdjustment(data) {
+      return data.keys().hasAll([
+          'inventoryId', 'plantName', 'plantSize', 'adjustmentType',
+          'quantityChange', 'previousStock', 'newStock', 'reason',
+          'date', 'operatorName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'inventoryId', 'plantName', 'variety', 'plantSize',
+          'adjustmentType', 'quantityChange', 'previousStock', 'newStock',
+          'reason', 'date', 'operatorName', 'createdAt'
+        ])
+        && isOptString(data, 'id', 128)
+        && data.inventoryId is string && data.inventoryId.size() >= 1 && data.inventoryId.size() <= 128
+        && data.plantName is string && data.plantName.size() >= 1 && data.plantName.size() <= 160
+        && isOptString(data, 'variety', 120)
+        && data.plantSize is string && data.plantSize.size() >= 1 && data.plantSize.size() <= 80
+        && data.adjustmentType in ['Damaged', 'Dead', 'Missing', 'Physical Correction', 'Other']
+        && (data.quantityChange is int || data.quantityChange is float)
+        && isNonNegNumber(data.previousStock)
+        && isNonNegNumber(data.newStock)
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 400
+        && data.date is string && data.date.size() >= 4 && data.date.size() <= 32
+        && data.operatorName is string && data.operatorName.size() >= 1 && data.operatorName.size() <= 120
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidBrandingSettings(data) {
+      return data.keys().hasOnly(['id', 'logoUrl'])
+        && isOptString(data, 'id', 64)
+        && (!('logoUrl' in data) || data.logoUrl == null || (data.logoUrl is string && data.logoUrl.size() <= 980000));
+    }
+
+    function isValidInvoiceCounters(data) {
+      return data.keys().hasAll(['countersByYear', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'countersByYear', 'updatedAt'])
+        && isOptString(data, 'id', 64)
+        && data.countersByYear is map
+        && data.countersByYear.size() <= 25
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isYearCounterMonotonic(newMap, oldMap, yr) {
+      return !(yr in oldMap)
+        || (yr in newMap && newMap[yr] is int && oldMap[yr] is int && newMap[yr] >= oldMap[yr]);
+    }
+
+    function isCounterMapMonotonic(newMap, oldMap) {
+      return newMap.keys().hasAll(oldMap.keys())
+        && isYearCounterMonotonic(newMap, oldMap, '2023')
+        && isYearCounterMonotonic(newMap, oldMap, '2024')
+        && isYearCounterMonotonic(newMap, oldMap, '2025')
+        && isYearCounterMonotonic(newMap, oldMap, '2026')
+        && isYearCounterMonotonic(newMap, oldMap, '2027')
+        && isYearCounterMonotonic(newMap, oldMap, '2028')
+        && isYearCounterMonotonic(newMap, oldMap, '2029')
+        && isYearCounterMonotonic(newMap, oldMap, '2030')
+        && isYearCounterMonotonic(newMap, oldMap, '2031')
+        && isYearCounterMonotonic(newMap, oldMap, '2032')
+        && isYearCounterMonotonic(newMap, oldMap, '2033')
+        && isYearCounterMonotonic(newMap, oldMap, '2034')
+        && isYearCounterMonotonic(newMap, oldMap, '2035');
+    }
+
+    match /authUsers/{uid} {
+      allow get: if isValidId(uid) && isVerifiedAuth() && (request.auth.uid == uid || isOwner());
+      allow list: if isOwner();
+
+      allow create: if isValidId(uid)
+        && isVerifiedAuth()
+        && isValidAuthUser(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            uid == request.auth.uid
+            && exists(/databases/$(database)/documents/operatorInvites/$(callerEmail()))
+            && get(/databases/$(database)/documents/operatorInvites/$(callerEmail())).data.status == 'pending'
+            && incoming().role == get(/databases/$(database)/documents/operatorInvites/$(callerEmail())).data.role
+            && incoming().email == callerEmail()
+            && incoming().active == true
+          )
+          || isOwner()
+        );
+
+      allow update: if isValidId(uid)
+        && isVerifiedAuth()
+        && isValidAuthUser(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner() && !(uid == request.auth.uid && (incoming().role != 'Owner' || incoming().active == false)))
+          || (
+            uid == request.auth.uid
+            && incoming().role == existing().role
+            && incoming().active == existing().active
+            && incoming().email == existing().email
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(uid) && isOwner() && uid != request.auth.uid;
+    }
+
+    match /operatorInvites/{emailKey} {
+      allow get: if isValidEmailKey(emailKey) && isVerifiedAuth() && (isOwner() || emailKey == callerEmail());
+      allow list: if isOwner();
+
+      allow create: if isValidEmailKey(emailKey)
+        && isOwner()
+        && isValidOperatorInvite(incoming(), emailKey)
+        && incoming().status == 'pending'
+        && incoming().invitedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidEmailKey(emailKey)
+        && isVerifiedAuth()
+        && isValidOperatorInvite(incoming(), emailKey)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner()
+          || (
+            emailKey == callerEmail()
+            && existing().status == 'pending'
+            && incoming().status == 'claimed'
+            && incoming().claimedByUid == request.auth.uid
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidEmailKey(emailKey) && isOwner();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId)
+        && isActiveOperator()
+        && (
+          isOwner()
+          || (('linkedAuthUid' in resource.data) && resource.data.linkedAuthUid == request.auth.uid)
+          || (('email' in resource.data) && resource.data.email != null && resource.data.email.lower() == callerEmail())
+        );
+      allow list: if isOwner();
+      allow create: if isValidId(userId) && isOwner() && isValidNurseryUser(incoming());
+      allow update: if isValidId(userId)
+        && isActiveOperator()
+        && isValidNurseryUser(incoming())
+        && (
+          isOwner()
+          || (
+            (
+              (('linkedAuthUid' in existing()) && existing().linkedAuthUid == request.auth.uid)
+              || (('email' in existing()) && existing().email != null && existing().email.lower() == callerEmail())
+            )
+            && incoming().role == existing().role
+            && (!('canonicalRole' in incoming()) || (('canonicalRole' in existing()) && incoming().canonicalRole == existing().canonicalRole))
+            && (!('email' in incoming()) || (('email' in existing()) && incoming().email == existing().email))
+            && (!('pin' in incoming()) || (('pin' in existing()) && incoming().pin == existing().pin))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'avatarImage', 'linkedAuthUid', 'migrationStatus', 'authTestedAt', 'pin'
+            ])
+          )
+        );
+      allow delete: if isValidId(userId) && isOwner();
+    }
+
+    match /inventory/{itemId} {
+      allow get: if isValidId(itemId) && isActiveOperator();
+      allow list: if isActiveOperator();
+      allow create: if isValidId(itemId) && isOwnerOrManager() && isValidInventoryItem(incoming());
+      allow update: if isValidId(itemId)
+        && isValidInventoryItem(incoming())
+        && (
+          isOwnerOrManager()
+          || (
+            isSalesStaffOnly()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['quantityAvailable'])
+            && incoming().quantityAvailable <= existing().quantityAvailable
+            && existsAfter(/databases/$(database)/documents/settings/invoiceCounters)
+          )
+        );
+      allow delete: if isValidId(itemId) && isOwnerOrManager();
+    }
+
+    match /purchases/{purchaseId} {
+      allow get: if isValidId(purchaseId) && isActiveOperator();
+      allow list: if isActiveOperator();
+      allow create, update: if isValidId(purchaseId) && isOwnerOrManager() && isValidPurchaseRecord(incoming());
+      allow delete: if isValidId(purchaseId) && isOwner();
+    }
+
+    match /sales/{saleId} {
+      allow get: if isValidId(saleId) && isActiveOperator();
+      allow list: if isActiveOperator();
+      allow create: if isValidId(saleId)
+        && isOwnerOrManagerOrSalesStaff()
+        && isValidSalesRecord(incoming())
+        && (!('status' in incoming()) || incoming().status == 'active');
+      allow update: if isValidId(saleId)
+        && isOwnerOrManager()
+        && isValidSalesRecord(incoming())
+        && (!('status' in existing()) || existing().status != 'cancelled')
+        && ((('offlinePendingSync' in existing()) && existing().offlinePendingSync == true) || incoming().invoiceNumber == existing().invoiceNumber);
+      allow delete: if false;
+    }
+
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isActiveOperator();
+      allow list: if isActiveOperator();
+      allow create, update: if isValidId(expenseId) && isOwnerOrManager() && isValidExpenseRecord(incoming());
+      allow delete: if isValidId(expenseId) && isOwner();
+    }
+
+    match /expenseCategories/{categoryId} {
+      allow get: if isValidId(categoryId) && isActiveOperator();
+      allow list: if isActiveOperator();
+      allow create, update: if isValidId(categoryId) && isOwnerOrManager() && isValidExpenseCategory(incoming());
+      allow delete: if isValidId(categoryId) && isOwner();
+    }
+
+    match /expenseSubcategories/{subcategoryId} {
+      allow get: if isValidId(subcategoryId) && isActiveOperator();
+      allow list: if isActiveOperator();
+      allow create, update: if isValidId(subcategoryId) && isOwnerOrManager() && isValidExpenseSubcategory(incoming());
+      allow delete: if isValidId(subcategoryId) && isOwner();
+    }
+
+    match /stockAdjustments/{adjustmentId} {
+      allow get: if isValidId(adjustmentId) && isActiveOperator();
+      allow list: if isActiveOperator();
+      allow create: if isValidId(adjustmentId)
+        && isOwnerOrManager()
+        && isValidStockAdjustment(incoming())
+        && existsAfter(/databases/$(database)/documents/inventory/$(incoming().inventoryId));
+      allow update, delete: if false;
+    }
+
+    match /settings/branding {
+      allow get: if isActiveOperator();
+      allow list: if false;
+      allow create, update: if isOwner() && isValidBrandingSettings(incoming());
+      allow delete: if false;
+    }
+
+    match /settings/invoiceCounters {
+      allow get: if isActiveOperator();
+      allow list: if false;
+      allow create: if isOwnerOrManagerOrSalesStaff() && isValidInvoiceCounters(incoming());
+      allow update: if isOwnerOrManagerOrSalesStaff()
+        && isValidInvoiceCounters(incoming())
+        && isCounterMapMonotonic(incoming().countersByYear, existing().countersByYear);
+      allow delete: if false;
+    }
+
+    // Bootstrap permanently disabled in post-bootstrap ruleset
+    match /settings/ownerBootstrap {
+      allow get: if isVerifiedAuth();
+      allow list, create, update, delete: if false;
+    }
+  }
+}

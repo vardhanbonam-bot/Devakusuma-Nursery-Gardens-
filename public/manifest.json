@@ -21,21 +21,21 @@
       "purpose": "any"
     },
     {
-      "src": "/icon-192.png",
+      "src": "/icon-maskable-192.png",
       "type": "image/png",
       "sizes": "192x192",
       "purpose": "maskable"
     },
     {
-      "src": "/icon-512.png",
+      "src": "/icon-maskable-512.png",
       "type": "image/png",
       "sizes": "512x512",
       "purpose": "maskable"
     }
   ],
   "start_url": "/",
-  "background_color": "#FCFBF7",
-  "theme_color": "#4A5D4E",
+  "background_color": "#0C120E",
+  "theme_color": "#0C120E",
   "display": "standalone",
   "orientation": "portrait"
 }

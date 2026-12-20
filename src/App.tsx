@@ -1,9 +1,89 @@
-import React, { useState, useEffect } from "react";
-import { InventoryItem, PurchaseRecord, SalesRecord, NurseryUser, ExpenseRecord, ExpenseCategory, ExpenseSubcategory } from "./types";
+import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import {
+  InventoryItem,
+  PurchaseRecord,
+  SalesRecord,
+  NurseryUser,
+  ExpenseRecord,
+  ExpenseCategory,
+  ExpenseSubcategory,
+  StockAdjustmentRecord,
+  StockAdjustmentType,
+  InventoryOperationResult,
+  InvoiceCounterState,
+  CanonicalRole,
+} from "./types";
 import { INITIAL_INVENTORY, INITIAL_PURCHASES, INITIAL_SALES, INITIAL_EXPENSES } from "./sampleData";
-import { motion, AnimatePresence } from "motion/react";
-import { fetchCollection, saveItem, removeItem, clearCollection, subscribeCollection } from "./lib/firebase";
-import { useLanguage } from "./lib/LanguageContext";
+import { motion, AnimatePresence, MotionConfig, type Variants } from "motion/react";
+import {
+  testConnection,
+  fetchCollection,
+  fetchDocSafe,
+  saveItem,
+  removeItem,
+  subscribeCollection,
+  subscribeDocument,
+  fetchOperatorDirectory,
+  upsertOperatorProfile,
+  updateOperatorPinCredentials,
+  deleteOperatorProfile,
+  updateOperatorAvatar,
+  commitAtomicBatch,
+  AtomicBatchOperation,
+  commitOnlineSaleTransaction,
+  reconcileOfflineInvoicesTransaction,
+  isBusinessStockError,
+  extractBusinessStockErrorMessage,
+} from "./lib/firebase";
+import {
+  createPinCredentials,
+  getRolePermissions,
+  isValidPinFormat,
+  resolveProfileRole,
+  verifyProfilePin,
+} from "./lib/authRbac";
+import {
+  Language,
+  clearEntryLanguageConfirmation,
+  confirmEntryLanguage,
+  getGlobalSavedLanguage,
+  hasGlobalSavedLanguage,
+  isEntryLanguageConfirmed,
+  translateRole,
+  useLanguage,
+} from "./lib/LanguageContext";
+import {
+  STORAGE_KEYS,
+  MigrationReport,
+  runSafeLocalMigration,
+  safeReadLocalArray,
+  safeReadInvoiceCounters,
+  normalizeFirestoreCollectionInMemory,
+  validateAndNormalizeInventoryRecord,
+  validateAndNormalizePurchaseRecord,
+  validateAndNormalizeSalesRecord,
+  validateAndNormalizeExpenseRecord,
+  validateAndNormalizeStockAdjustmentRecord,
+  validateAndNormalizeCategoryRecord,
+  validateAndNormalizeSubcategoryRecord,
+  validateAndNormalizeUserRecord,
+} from "./lib/migration";
+import {
+  applyInventoryAdd,
+  applyInventoryUpdate,
+  applyInventoryDelete,
+  applyInventoryBulkImport,
+  applyStockAdjustment,
+  applyPurchaseAdd,
+  applyPurchaseUpdate,
+  applyPurchaseDelete,
+  applySaleAdd,
+  applySaleUpdate,
+  applySaleCancel,
+  advanceInvoiceCounters,
+} from "./lib/inventoryEngine";
+import { isLinkedPurchaseExpense } from "./lib/financeEngine";
+import { NurseryBackupBundle, restoreBackupToLocalStorage } from "./lib/backup";
 
 // Components
 import DashboardView from "./components/DashboardView";
@@ -12,93 +92,321 @@ import PurchaseView from "./components/PurchaseView";
 import SalesView from "./components/SalesView";
 import ExpensesView from "./components/ExpensesView";
 import SignInView from "./components/SignInView";
+import LanguageSelectionView from "./components/LanguageSelectionView";
 import BrandingModal from "./components/BrandingModal";
 import NeonPlantLogo from "./components/NeonPlantLogo";
 
 // Icons
-import { Sprout, LayoutDashboard, Trees, ShoppingCart, ShoppingBag, Leaf, HelpCircle, HardDrive, LogOut, User, AlertTriangle, Landmark, Settings } from "lucide-react";
+import { Sprout, LayoutDashboard, Trees, ShoppingCart, ShoppingBag, Leaf, LogOut, User, AlertTriangle, Landmark } from "lucide-react";
+
+type AppTabId = "dashboard" | "inventory" | "purchase" | "sales" | "expenses";
+
+const NAV_TABS: {
+  id: AppTabId;
+  desktopId: string;
+  mobileId: string;
+  labelKey: "dashboard" | "inventory" | "purchase" | "sales" | "expenses";
+  Icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: "dashboard", desktopId: "tab-dashboard", mobileId: "mobile-tab-dashboard", labelKey: "dashboard", Icon: LayoutDashboard },
+  { id: "inventory", desktopId: "tab-inventory", mobileId: "mobile-tab-inventory", labelKey: "inventory", Icon: Trees },
+  { id: "purchase", desktopId: "tab-purchase", mobileId: "mobile-tab-purchase", labelKey: "purchase", Icon: ShoppingCart },
+  { id: "sales", desktopId: "tab-sales", mobileId: "mobile-tab-sales", labelKey: "sales", Icon: ShoppingBag },
+  { id: "expenses", desktopId: "tab-expenses", mobileId: "mobile-tab-expenses", labelKey: "expenses", Icon: Landmark },
+];
+
+const TAB_ORDER: AppTabId[] = NAV_TABS.map((tab) => tab.id);
+
+const TAB_INDICATOR_SPRING = {
+  type: "spring" as const,
+  stiffness: 430,
+  damping: 35,
+  mass: 0.78,
+};
+
+const TAB_PANEL_VARIANTS: Variants = {
+  enter: (direction: number) => ({
+    opacity: 0,
+    x: direction >= 0 ? 32 : -32,
+    y: 4,
+    scale: 0.992,
+  }),
+  center: {
+    opacity: 1,
+    x: 0,
+    y: 0,
+    scale: 1,
+    transition: {
+      duration: 0.34,
+      ease: [0.22, 1, 0.36, 1],
+    },
+  },
+  exit: (direction: number) => ({
+    opacity: 0,
+    x: direction >= 0 ? -24 : 24,
+    y: -2,
+    scale: 0.994,
+    transition: {
+      duration: 0.18,
+      ease: [0.4, 0, 1, 1],
+    },
+  }),
+};
+
+const SCREEN_TRANSITION = {
+  duration: 0.38,
+  ease: [0.22, 1, 0.36, 1] as const,
+};
+
+const MODAL_BACKDROP_TRANSITION = {
+  duration: 0.22,
+  ease: [0.22, 1, 0.36, 1] as const,
+};
+
+const MODAL_CARD_SPRING = {
+  type: "spring" as const,
+  stiffness: 380,
+  damping: 30,
+  mass: 0.85,
+};
 
 export default function App() {
-  const { t, language } = useLanguage();
+  const { language, setLanguage, t } = useLanguage();
 
   // Animation splash intro state
   const [showSplash, setShowSplash] = useState(true);
 
-  // Authentication user session State
-  const [currentUser, setCurrentUser] = useState<NurseryUser | null>(null);
+  // Entry Language Gate & Profile + PIN Session State (No Google Auth)
+  const SESSION_PROFILE_KEY = "devakusuma_active_profile_id";
+  const [entryLangConfirmed, setEntryLangConfirmed] = useState<boolean>(() => isEntryLanguageConfirmed());
+  const [profilesLoading, setProfilesLoading] = useState<boolean>(true);
+  const [activeProfileId, setActiveProfileId] = useState<string | null>(() => {
+    try {
+      return window.sessionStorage.getItem(SESSION_PROFILE_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [authError, setAuthError] = useState<string | null>(null);
 
   // Modal confirmation states
   const [showSignOutModal, setShowSignOutModal] = useState(false);
   const [showResetModal, setShowResetModal] = useState(false);
+  const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
+    return localStorage.getItem(STORAGE_KEYS.demoMode) === "true";
+  });
+  const [migrationReport, setMigrationReport] = useState<MigrationReport | null>(null);
+  const [showMigrationBanner, setShowMigrationBanner] = useState(true);
 
-  // State variables synchronized with localStorage
+  // State variables synchronized with localStorage / Firestore
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
   const [sales, setSales] = useState<SalesRecord[]>([]);
   const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
+  const [stockAdjustments, setStockAdjustments] = useState<StockAdjustmentRecord[]>([]);
+  const [invoiceCounters, setInvoiceCounters] = useState<InvoiceCounterState>({
+    id: "invoiceCounters",
+    countersByYear: {},
+    updatedAt: "",
+  });
   const [categories, setCategories] = useState<ExpenseCategory[]>([]);
   const [subcategories, setSubcategories] = useState<ExpenseSubcategory[]>([]);
   const [usersList, setUsersList] = useState<NurseryUser[]>([]);
   const [appLogo, setAppLogo] = useState<string>(() => {
-    return localStorage.getItem("devakusuma_logo_url") || "/logo.svg";
+    return localStorage.getItem(STORAGE_KEYS.logoUrl) || "/logo.svg";
   });
   const [showBrandingModal, setShowBrandingModal] = useState(false);
 
-  // Navigation tab tracker
-  const [activeTab, setActiveTab ] = useState<"dashboard" | "inventory" | "purchase" | "sales" | "expenses">("dashboard");
+  // Ref-backed latest state mirrors to protect sequential / rapid concurrent operations from stale closures
+  const inventoryRef = useRef<InventoryItem[]>([]);
+  const purchasesRef = useRef<PurchaseRecord[]>([]);
+  const salesRef = useRef<SalesRecord[]>([]);
+  const expensesRef = useRef<ExpenseRecord[]>([]);
+  const stockAdjustmentsRef = useRef<StockAdjustmentRecord[]>([]);
+  const categoriesRef = useRef<ExpenseCategory[]>([]);
+  const subcategoriesRef = useRef<ExpenseSubcategory[]>([]);
+  const invoiceCountersRef = useRef<InvoiceCounterState>({
+    id: "invoiceCounters",
+    countersByYear: {},
+    updatedAt: "",
+  });
+
+  useEffect(() => {
+    inventoryRef.current = inventory;
+  }, [inventory]);
+  useEffect(() => {
+    purchasesRef.current = purchases;
+  }, [purchases]);
+  useEffect(() => {
+    salesRef.current = sales;
+  }, [sales]);
+  useEffect(() => {
+    expensesRef.current = expenses;
+  }, [expenses]);
+  useEffect(() => {
+    stockAdjustmentsRef.current = stockAdjustments;
+  }, [stockAdjustments]);
+  useEffect(() => {
+    categoriesRef.current = categories;
+  }, [categories]);
+  useEffect(() => {
+    subcategoriesRef.current = subcategories;
+  }, [subcategories]);
+  useEffect(() => {
+    invoiceCountersRef.current = invoiceCounters;
+  }, [invoiceCounters]);
+
+  // Navigation tab tracker with directional slide memory
+  const [activeTab, setActiveTab] = useState<AppTabId>("dashboard");
+  const [tabDirection, setTabDirection] = useState<number>(1);
+
+  const switchTab = useCallback(
+    (nextTab: AppTabId) => {
+      setActiveTab((prevTab) => {
+        if (prevTab === nextTab) return prevTab;
+        const prevIdx = TAB_ORDER.indexOf(prevTab);
+        const nextIdx = TAB_ORDER.indexOf(nextTab);
+        setTabDirection(nextIdx >= prevIdx ? 1 : -1);
+        return nextTab;
+      });
+      if (typeof window !== "undefined" && window.scrollY > 80) {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    },
+    []
+  );
 
   // Prefilled purchase state for seamless cross-tab operations
   const [prefilledPurchase, setPrefilledPurchase] = useState<{ plantName: string; plantSize: string } | null>(null);
 
   const handleRestockTrigger = (plantName: string, plantSize: string) => {
     setPrefilledPurchase({ plantName, plantSize });
-    setActiveTab("purchase");
+    switchTab("purchase");
   };
 
   // Inactivity Security Constants
-  const INACTIVITY_TIMEOUT_MS = 60 * 60 * 1000; // 1 hour (configurable constant)
+  const INACTIVITY_TIMEOUT_MS = 60 * 60 * 1000; // 1 hour
   const LAST_ACTIVE_KEY = "devakusuma_last_active_time";
 
-  const isReadOnly = currentUser
-    ? !(
-        currentUser.username === "Sri Rama Satya" ||
-        currentUser.username === "Surendra Bonam" ||
-        currentUser.role.toLowerCase() === "stalwart" ||
-        currentUser.role.toLowerCase() === "owner" ||
-        currentUser.role.toLowerCase() === "head - manager"
-      )
-    : false;
+  const matchedProfile = useMemo<NurseryUser | null>(
+    () => (activeProfileId ? usersList.find((u) => u.id === activeProfileId) ?? null : null),
+    [usersList, activeProfileId]
+  );
 
-  const canEditBranding = currentUser
-    ? (
-        currentUser.username.toLowerCase() === "sri rama satya" ||
-        currentUser.username.toLowerCase() === "surendra bonam"
-      )
-    : false;
+  const authoritativeRole = useMemo(
+    () => resolveProfileRole(matchedProfile),
+    [matchedProfile]
+  );
+  const isAuthorized = matchedProfile !== null && authoritativeRole !== null;
+  const permissions = useMemo(
+    () => getRolePermissions(authoritativeRole),
+    [authoritativeRole]
+  );
 
-  // Load from localStorage on mount (or use seed data)
+  // Derive operator display profile cleanly from verified NurseryUser directory profile
+  const currentUser = useMemo<NurseryUser | null>(() => {
+    if (!isAuthorized || !matchedProfile || !authoritativeRole) return null;
+    return {
+      ...matchedProfile,
+      canonicalRole: authoritativeRole,
+      active: matchedProfile.active !== false,
+      avatarColor: matchedProfile.avatarColor || "#1B4332",
+      avatarImage: matchedProfile.avatarImage ?? null,
+    };
+  }, [isAuthorized, matchedProfile, authoritativeRole]);
+
+  const isReadOnly = !permissions.editInventory;
+  const canEditBranding = permissions.manageBranding;
+
+  const mergeUsersPreservingLocal = useCallback((cloudUsers: NurseryUser[]): NurseryUser[] => {
+    const localExisting = safeReadLocalArray<NurseryUser>(undefined, STORAGE_KEYS.users).items;
+    const byId = new Map<string, NurseryUser>();
+    for (const localUser of localExisting) {
+      byId.set(localUser.id, localUser);
+    }
+    for (const cloudUser of cloudUsers) {
+      byId.set(cloudUser.id, cloudUser);
+    }
+    return Array.from(byId.values());
+  }, []);
+
+  // Splash animation timer
   useEffect(() => {
     const timer = setTimeout(() => {
       setShowSplash(false);
-    }, 2800);
+    }, 1500);
     return () => clearTimeout(timer);
   }, []);
 
-  // Listen for window focus & active interactions to prevent or trigger inactivity sign-out
+  // Safe local schema migration + operator directory bootstrap (preserves all existing profiles & PINs)
   useEffect(() => {
-    const checkInactivity = () => {
-      const localSession = localStorage.getItem("devakusuma_session_user");
-      if (!localSession) return;
+    const report = runSafeLocalMigration();
+    setMigrationReport(report);
+    localStorage.setItem(LAST_ACTIVE_KEY, Date.now().toString());
+    void testConnection();
 
+    const localUsers = safeReadLocalArray<NurseryUser>(undefined, STORAGE_KEYS.users).items;
+    if (localUsers.length > 0) {
+      setUsersList(localUsers);
+    }
+
+    let cancelled = false;
+    const loadDirectory = async () => {
+      setProfilesLoading(true);
+      try {
+        const cloudUsers = await fetchOperatorDirectory();
+        if (cancelled) return;
+        if (cloudUsers.length > 0) {
+          const normalized = normalizeFirestoreCollectionInMemory(
+            "users",
+            cloudUsers,
+            validateAndNormalizeUserRecord
+          );
+          const merged = mergeUsersPreservingLocal(normalized.items);
+          setUsersList(merged);
+          localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(merged));
+        }
+      } catch (err) {
+        console.warn("Could not fetch operator directory from Firestore; retaining local profiles:", err);
+      } finally {
+        if (!cancelled) {
+          setProfilesLoading(false);
+        }
+      }
+    };
+
+    void loadDirectory();
+    return () => {
+      cancelled = true;
+    };
+  }, [mergeUsersPreservingLocal]);
+
+  // Inactivity timeout monitor (1 hour) — returns to Home Language Selection + Profile PIN Sign-In cleanly
+  useEffect(() => {
+    if (!isAuthorized || !currentUser) return;
+
+    const checkInactivity = () => {
       const lastActive = localStorage.getItem(LAST_ACTIVE_KEY);
       const now = Date.now();
       if (lastActive) {
         const lastActiveTime = parseInt(lastActive, 10);
         if (now - lastActiveTime > INACTIVITY_TIMEOUT_MS) {
-          setCurrentUser(null);
-          localStorage.removeItem("devakusuma_session_user");
-          localStorage.removeItem("active_user");
-          alert("You have been signed out due to 1 hour of inactivity.");
+          setAuthError(t("inactivitySignedOut"));
+          clearEntryLanguageConfirmation();
+          try {
+            window.sessionStorage.removeItem(SESSION_PROFILE_KEY);
+          } catch {
+            // Ignore
+          }
+          setActiveProfileId(null);
+          setEntryLangConfirmed(false);
+          setInventory([]);
+          setPurchases([]);
+          setSales([]);
+          setExpenses([]);
+          setStockAdjustments([]);
+          setCategories([]);
+          setSubcategories([]);
           return true;
         }
       }
@@ -107,13 +415,9 @@ export default function App() {
     };
 
     const recordActivity = () => {
-      const localSession = localStorage.getItem("devakusuma_session_user");
-      if (localSession) {
-        localStorage.setItem(LAST_ACTIVE_KEY, Date.now().toString());
-      }
+      localStorage.setItem(LAST_ACTIVE_KEY, Date.now().toString());
     };
 
-    // Listeners for activity
     window.addEventListener("focus", checkInactivity);
     window.addEventListener("mousedown", recordActivity);
     window.addEventListener("keydown", recordActivity);
@@ -127,406 +431,650 @@ export default function App() {
       window.removeEventListener("touchstart", recordActivity);
       window.removeEventListener("scroll", recordActivity);
     };
-  }, []);
+  }, [isAuthorized, currentUser, INACTIVITY_TIMEOUT_MS, t]);
 
+  // Storage key resolver so Demo Sandbox never modifies production keys
+  const storageKey = useCallback(
+    (prodKey: string, demoKey: string) => (isDemoMode ? demoKey : prodKey),
+    [isDemoMode]
+  );
+
+  // Profile+PIN-gated data loader: NEVER fetches or exposes business collections before operator signs in
   useEffect(() => {
-    // 0. Purity system upgrade - safe cleanup of old sandboxed database entries to load mock datasets
-    const isPurityCleared = localStorage.getItem("devakusuma_purity_v2");
-    if (!isPurityCleared) {
-      localStorage.removeItem("devakusuma_inventory");
-      localStorage.removeItem("devakusuma_purchases");
-      localStorage.removeItem("devakusuma_sales");
-      localStorage.removeItem("devakusuma_expenses");
-      localStorage.setItem("devakusuma_purity_v2", "true");
+    if (!isAuthorized || !currentUser) {
+      return;
     }
 
-    // 0.25 Inactivity dynamic session check on app load
-    const lastActive = localStorage.getItem(LAST_ACTIVE_KEY);
-    const now = Date.now();
-    let isInactive = false;
-    if (lastActive) {
-      const lastActiveTime = parseInt(lastActive, 10);
-      if (now - lastActiveTime > INACTIVITY_TIMEOUT_MS) {
-        localStorage.removeItem("devakusuma_session_user");
-        localStorage.removeItem("active_user");
-        isInactive = true;
-      }
-    }
-    localStorage.setItem(LAST_ACTIVE_KEY, now.toString());
+    if (isDemoMode && permissions.restoreBackup) {
+      const demoInv = safeReadLocalArray<InventoryItem>(undefined, STORAGE_KEYS.demoInventory);
+      const demoPur = safeReadLocalArray<PurchaseRecord>(undefined, STORAGE_KEYS.demoPurchases);
+      const demoSal = safeReadLocalArray<SalesRecord>(undefined, STORAGE_KEYS.demoSales);
+      const demoExp = safeReadLocalArray<ExpenseRecord>(undefined, STORAGE_KEYS.demoExpenses);
+      const demoAdj = safeReadLocalArray<StockAdjustmentRecord>(undefined, STORAGE_KEYS.demoStockAdjustments);
+      const demoCounters = safeReadInvoiceCounters(undefined, STORAGE_KEYS.demoInvoiceCounters);
+      const demoCat = safeReadLocalArray<ExpenseCategory>(undefined, STORAGE_KEYS.demoCategories);
+      const demoSub = safeReadLocalArray<ExpenseSubcategory>(undefined, STORAGE_KEYS.demoSubcategories);
 
-    if (isInactive) {
-      setTimeout(() => {
-        alert("You have been signed out due to 1 hour of inactivity.");
-      }, 500);
+      const invData = demoInv.items.length > 0 ? demoInv.items : INITIAL_INVENTORY;
+      const purData = demoPur.items.length > 0 ? demoPur.items : INITIAL_PURCHASES;
+      const salData = demoSal.items.length > 0 ? demoSal.items : INITIAL_SALES;
+      const expData = demoExp.items.length > 0 ? demoExp.items : INITIAL_EXPENSES;
+
+      inventoryRef.current = invData;
+      purchasesRef.current = purData;
+      salesRef.current = salData;
+      expensesRef.current = expData;
+      stockAdjustmentsRef.current = demoAdj.items;
+      invoiceCountersRef.current = demoCounters;
+
+      setInventory(invData);
+      setPurchases(purData);
+      setSales(salData);
+      setExpenses(expData);
+      setStockAdjustments(demoAdj.items);
+      setInvoiceCounters(demoCounters);
+      setCategories(demoCat.items);
+      setSubcategories(demoSub.items);
+      return;
     }
 
-    // 0.5 Authenticated session loading
-    const localSession = localStorage.getItem("devakusuma_session_user");
-    if (localSession) {
-      try {
-        const parsedSession = JSON.parse(localSession);
-        if (parsedSession && parsedSession.username === "Surendra Bonam" && parsedSession.role !== "Head - Manager") {
-          parsedSession.role = "Head - Manager";
-          localStorage.setItem("devakusuma_session_user", JSON.stringify(parsedSession));
+    if (isDemoMode && !permissions.restoreBackup) {
+      localStorage.removeItem(STORAGE_KEYS.demoMode);
+      setIsDemoMode(false);
+    }
+
+    // Production Mode (Authorized Only): strictly preserve existing LocalStorage records
+    const invRead = safeReadLocalArray<InventoryItem>(undefined, STORAGE_KEYS.inventory);
+    const purRead = safeReadLocalArray<PurchaseRecord>(undefined, STORAGE_KEYS.purchases);
+    const salRead = safeReadLocalArray<SalesRecord>(undefined, STORAGE_KEYS.sales);
+    const expRead = safeReadLocalArray<ExpenseRecord>(undefined, STORAGE_KEYS.expenses);
+    const adjRead = safeReadLocalArray<StockAdjustmentRecord>(undefined, STORAGE_KEYS.stockAdjustments);
+    const countersRead = safeReadInvoiceCounters(undefined, STORAGE_KEYS.invoiceCounters);
+    const catRead = safeReadLocalArray<ExpenseCategory>(undefined, STORAGE_KEYS.categories);
+    const subRead = safeReadLocalArray<ExpenseSubcategory>(undefined, STORAGE_KEYS.subcategories);
+    const usrRead = safeReadLocalArray<NurseryUser>(undefined, STORAGE_KEYS.users);
+
+    inventoryRef.current = invRead.items;
+    purchasesRef.current = purRead.items;
+    salesRef.current = salRead.items;
+    expensesRef.current = expRead.items;
+    stockAdjustmentsRef.current = adjRead.items;
+    invoiceCountersRef.current = countersRead;
+
+    setInventory(invRead.items);
+    setPurchases(purRead.items);
+    setSales(salRead.items);
+    setExpenses(expRead.items);
+    setStockAdjustments(adjRead.items);
+    setInvoiceCounters(countersRead);
+    categoriesRef.current = catRead.items;
+    subcategoriesRef.current = subRead.items;
+    setCategories(catRead.items);
+    setSubcategories(subRead.items);
+    if (usrRead.items.length > 0) {
+      setUsersList((prev) => (prev.length >= usrRead.items.length ? prev : usrRead.items));
+    }
+
+    // Helper that preserves unsynced local offline invoices while merging incoming cloud sales snapshots
+    const mergeCloudAndOfflineSales = (cloudItems: SalesRecord[]): SalesRecord[] => {
+      const cloudIds = new Set(cloudItems.map((c) => c.id));
+      const pendingOffline = salesRef.current.filter(
+        (localSale) => localSale.offlinePendingSync === true && !cloudIds.has(localSale.id)
+      );
+      return [...cloudItems, ...pendingOffline];
+    };
+
+    const mergeMonotonicCounters = (incoming?: InvoiceCounterState | null): InvoiceCounterState => {
+      const merged: Record<string, number> = { ...invoiceCountersRef.current.countersByYear };
+      if (incoming?.countersByYear) {
+        for (const [yr, seq] of Object.entries(incoming.countersByYear)) {
+          if (/^\d{4}$/.test(yr) && typeof seq === "number" && Number.isInteger(seq)) {
+            merged[yr] = Math.max(merged[yr] ?? 0, seq);
+          }
         }
-        setCurrentUser(parsedSession);
-      } catch (e) {
-        setCurrentUser(null);
       }
-    }
+      return {
+        id: "invoiceCounters",
+        countersByYear: merged,
+        updatedAt: incoming?.updatedAt || invoiceCountersRef.current.updatedAt || "",
+      };
+    };
 
-    // 1. Inventory loading
-    const localInv = localStorage.getItem("devakusuma_inventory");
-    if (localInv) {
-      setInventory(JSON.parse(localInv));
-    } else {
-      setInventory(INITIAL_INVENTORY);
-      localStorage.setItem("devakusuma_inventory", JSON.stringify(INITIAL_INVENTORY));
-    }
-
-    // 2. Purchases loading
-    const localPur = localStorage.getItem("devakusuma_purchases");
-    if (localPur) {
-      setPurchases(JSON.parse(localPur));
-    } else {
-      setPurchases(INITIAL_PURCHASES);
-      localStorage.setItem("devakusuma_purchases", JSON.stringify(INITIAL_PURCHASES));
-    }
-
-    // 3. Sales loading
-    const localSal = localStorage.getItem("devakusuma_sales");
-    if (localSal) {
-      setSales(JSON.parse(localSal));
-    } else {
-      setSales(INITIAL_SALES);
-      localStorage.setItem("devakusuma_sales", JSON.stringify(INITIAL_SALES));
-    }
-
-    // 3.5 Expenses and categories loading
-    const localExp = localStorage.getItem("devakusuma_expenses");
-    if (localExp) {
-      setExpenses(JSON.parse(localExp));
-    } else {
-      setExpenses(INITIAL_EXPENSES);
-      localStorage.setItem("devakusuma_expenses", JSON.stringify(INITIAL_EXPENSES));
-    }
-
-    const localCat = localStorage.getItem("devakusuma_categories");
-    if (localCat) {
-      setCategories(JSON.parse(localCat));
-    } else {
-      setCategories([]);
-      localStorage.setItem("devakusuma_categories", JSON.stringify([]));
-    }
-
-    const localSub = localStorage.getItem("devakusuma_subcategories");
-    if (localSub) {
-      setSubcategories(JSON.parse(localSub));
-    } else {
-      setSubcategories([]);
-      localStorage.setItem("devakusuma_subcategories", JSON.stringify([]));
-    }
-
-    // 4. Async Firestore Sync
+    let cancelled = false;
+    let isReconciling = false;
     const unsubscribes: (() => void)[] = [];
+
+    const runOfflineReconciliation = async (cloudSalesList: SalesRecord[]) => {
+      if (
+        !permissions.createSale ||
+        isReconciling ||
+        (typeof navigator !== "undefined" && !navigator.onLine)
+      ) {
+        return;
+      }
+      const pendingLocal = salesRef.current.filter((s) => s.offlinePendingSync === true);
+      if (pendingLocal.length === 0) return;
+
+      isReconciling = true;
+      try {
+        const res = await reconcileOfflineInvoicesTransaction({
+          offlineSales: salesRef.current,
+          cloudSales: cloudSalesList,
+          localInventory: inventoryRef.current,
+          fallbackCounters: invoiceCountersRef.current,
+        });
+        if (cancelled) return;
+        if (res.reconciledSales.length > 0) {
+          const reconciledById = new Map(res.reconciledSales.map((s) => [s.id, s]));
+          const nextSales = salesRef.current.map((s) => reconciledById.get(s.id) ?? s);
+          salesRef.current = nextSales;
+          setSales(nextSales);
+          localStorage.setItem(STORAGE_KEYS.sales, JSON.stringify(nextSales));
+
+          invoiceCountersRef.current = res.nextCounters;
+          setInvoiceCounters(res.nextCounters);
+          localStorage.setItem(STORAGE_KEYS.invoiceCounters, JSON.stringify(res.nextCounters));
+        }
+        if (res.warnings.length > 0) {
+          console.warn("[Devakusuma Offline Invoice Reconciliation]", res.warnings);
+        }
+      } catch (err) {
+        console.warn("Offline invoice reconciliation deferred until connection stabilizes:", err);
+      } finally {
+        isReconciling = false;
+      }
+    };
+
+    const handleOnlineReconnect = () => {
+      void runOfflineReconciliation(salesRef.current.filter((s) => !s.offlinePendingSync));
+    };
+    window.addEventListener("online", handleOnlineReconnect);
 
     const syncFromFirestore = async () => {
       try {
-        const [dbInventory, dbPurchases, dbSales, dbExpenses, dbCategories, dbSubcategories] = await Promise.all([
+        const [
+          invRes,
+          purRes,
+          salRes,
+          expRes,
+          adjRes,
+          catRes,
+          subRes,
+          brandingRes,
+          counterRes,
+        ] = await Promise.allSettled([
           fetchCollection<InventoryItem>("inventory"),
           fetchCollection<PurchaseRecord>("purchases"),
           fetchCollection<SalesRecord>("sales"),
           fetchCollection<ExpenseRecord>("expenses"),
+          fetchCollection<StockAdjustmentRecord>("stockAdjustments"),
           fetchCollection<ExpenseCategory>("expenseCategories"),
           fetchCollection<ExpenseSubcategory>("expenseSubcategories"),
+          fetchDocSafe<{ id: string; logoUrl?: string | null }>("settings", "branding"),
+          fetchDocSafe<InvoiceCounterState>("settings", "invoiceCounters"),
         ]);
 
-        if (dbInventory && dbInventory.length > 0) {
-          setInventory(dbInventory);
-          localStorage.setItem("devakusuma_inventory", JSON.stringify(dbInventory));
-        } else {
-          // Sync existing local inventory to empty Firestore
-          const localInvData = localStorage.getItem("devakusuma_inventory");
-          if (localInvData) {
-            const parsed = JSON.parse(localInvData) as InventoryItem[];
-            for (const item of parsed) {
-              saveItem("inventory", item.id, item).catch(console.error);
-            }
+        if (cancelled) return;
+
+        if (brandingRes.status === "fulfilled" && brandingRes.value) {
+          if (brandingRes.value.logoUrl) {
+            setAppLogo(brandingRes.value.logoUrl);
+            localStorage.setItem(STORAGE_KEYS.logoUrl, brandingRes.value.logoUrl);
+          } else if (brandingRes.value.logoUrl === null) {
+            setAppLogo("/logo.svg");
+            localStorage.removeItem(STORAGE_KEYS.logoUrl);
           }
         }
-
-        if (dbPurchases && dbPurchases.length > 0) {
-          setPurchases(dbPurchases);
-          localStorage.setItem("devakusuma_purchases", JSON.stringify(dbPurchases));
-        } else {
-          // Sync existing local purchases to empty Firestore
-          const localPurData = localStorage.getItem("devakusuma_purchases");
-          if (localPurData) {
-            const parsed = JSON.parse(localPurData) as PurchaseRecord[];
-            for (const record of parsed) {
-              saveItem("purchases", record.id, record).catch(console.error);
-            }
-          }
+        if (counterRes.status === "fulfilled" && counterRes.value) {
+          const mergedCounters = mergeMonotonicCounters(counterRes.value);
+          invoiceCountersRef.current = mergedCounters;
+          setInvoiceCounters(mergedCounters);
+          localStorage.setItem(STORAGE_KEYS.invoiceCounters, JSON.stringify(mergedCounters));
+        }
+        if (invRes.status === "fulfilled" && invRes.value.length > 0) {
+          const normalized = normalizeFirestoreCollectionInMemory("inventory", invRes.value, validateAndNormalizeInventoryRecord);
+          inventoryRef.current = normalized.items;
+          setInventory(normalized.items);
+          localStorage.setItem(STORAGE_KEYS.inventory, JSON.stringify(normalized.items));
+        }
+        if (purRes.status === "fulfilled" && purRes.value.length > 0) {
+          const normalized = normalizeFirestoreCollectionInMemory("purchases", purRes.value, validateAndNormalizePurchaseRecord);
+          purchasesRef.current = normalized.items;
+          setPurchases(normalized.items);
+          localStorage.setItem(STORAGE_KEYS.purchases, JSON.stringify(normalized.items));
+        }
+        if (salRes.status === "fulfilled" && salRes.value.length > 0) {
+          const normalized = normalizeFirestoreCollectionInMemory("sales", salRes.value, validateAndNormalizeSalesRecord);
+          const mergedSales = mergeCloudAndOfflineSales(normalized.items);
+          salesRef.current = mergedSales;
+          setSales(mergedSales);
+          localStorage.setItem(STORAGE_KEYS.sales, JSON.stringify(mergedSales));
+          void runOfflineReconciliation(normalized.items);
+        }
+        if (expRes.status === "fulfilled" && expRes.value.length > 0) {
+          const normalized = normalizeFirestoreCollectionInMemory("expenses", expRes.value, validateAndNormalizeExpenseRecord);
+          expensesRef.current = normalized.items;
+          setExpenses(normalized.items);
+          localStorage.setItem(STORAGE_KEYS.expenses, JSON.stringify(normalized.items));
+        }
+        if (adjRes.status === "fulfilled" && adjRes.value.length > 0) {
+          const normalized = normalizeFirestoreCollectionInMemory("stockAdjustments", adjRes.value, validateAndNormalizeStockAdjustmentRecord);
+          stockAdjustmentsRef.current = normalized.items;
+          setStockAdjustments(normalized.items);
+          localStorage.setItem(STORAGE_KEYS.stockAdjustments, JSON.stringify(normalized.items));
+        }
+        if (catRes.status === "fulfilled" && catRes.value.length > 0) {
+          const normalized = normalizeFirestoreCollectionInMemory("expenseCategories", catRes.value, validateAndNormalizeCategoryRecord);
+          categoriesRef.current = normalized.items;
+          setCategories(normalized.items);
+          localStorage.setItem(STORAGE_KEYS.categories, JSON.stringify(normalized.items));
+        }
+        if (subRes.status === "fulfilled" && subRes.value.length > 0) {
+          const normalized = normalizeFirestoreCollectionInMemory("expenseSubcategories", subRes.value, validateAndNormalizeSubcategoryRecord);
+          subcategoriesRef.current = normalized.items;
+          setSubcategories(normalized.items);
+          localStorage.setItem(STORAGE_KEYS.subcategories, JSON.stringify(normalized.items));
         }
 
-        if (dbSales && dbSales.length > 0) {
-          setSales(dbSales);
-          localStorage.setItem("devakusuma_sales", JSON.stringify(dbSales));
-        } else {
-          // Sync existing local sales to empty Firestore
-          const localSalData = localStorage.getItem("devakusuma_sales");
-          if (localSalData) {
-            const parsed = JSON.parse(localSalData) as SalesRecord[];
-            for (const record of parsed) {
-              saveItem("sales", record.id, record).catch(console.error);
-            }
-          }
-        }
-
-        if (dbExpenses && dbExpenses.length > 0) {
-          setExpenses(dbExpenses);
-          localStorage.setItem("devakusuma_expenses", JSON.stringify(dbExpenses));
-        } else {
-          const localExpData = localStorage.getItem("devakusuma_expenses");
-          if (localExpData) {
-            const parsed = JSON.parse(localExpData) as ExpenseRecord[];
-            for (const record of parsed) {
-              saveItem("expenses", record.id, record).catch(console.error);
-            }
-          }
-        }
-
-        if (dbCategories && dbCategories.length > 0) {
-          setCategories(dbCategories);
-          localStorage.setItem("devakusuma_categories", JSON.stringify(dbCategories));
-        } else {
-          const localCatData = localStorage.getItem("devakusuma_categories");
-          if (localCatData) {
-            const parsed = JSON.parse(localCatData) as ExpenseCategory[];
-            for (const record of parsed) {
-              saveItem("expenseCategories", record.id, record).catch(console.error);
-            }
-          }
-        }
-
-        if (dbSubcategories && dbSubcategories.length > 0) {
-          setSubcategories(dbSubcategories);
-          localStorage.setItem("devakusuma_subcategories", JSON.stringify(dbSubcategories));
-        } else {
-          const localSubData = localStorage.getItem("devakusuma_subcategories");
-          if (localSubData) {
-            const parsed = JSON.parse(localSubData) as ExpenseSubcategory[];
-            for (const record of parsed) {
-              saveItem("expenseSubcategories", record.id, record).catch(console.error);
-            }
-          }
-        }
-
-        // Setup real-time subscribers after initial seed/fill checks
+        // Real-time subscribers for business collections
         const u1 = subscribeCollection<InventoryItem>("inventory", (items) => {
           if (items) {
-            setInventory(items);
-            localStorage.setItem("devakusuma_inventory", JSON.stringify(items));
+            const normalized = normalizeFirestoreCollectionInMemory("inventory", items, validateAndNormalizeInventoryRecord);
+            inventoryRef.current = normalized.items;
+            setInventory(normalized.items);
+            localStorage.setItem(STORAGE_KEYS.inventory, JSON.stringify(normalized.items));
           }
         });
         const u2 = subscribeCollection<PurchaseRecord>("purchases", (items) => {
           if (items) {
-            setPurchases(items);
-            localStorage.setItem("devakusuma_purchases", JSON.stringify(items));
+            const normalized = normalizeFirestoreCollectionInMemory("purchases", items, validateAndNormalizePurchaseRecord);
+            purchasesRef.current = normalized.items;
+            setPurchases(normalized.items);
+            localStorage.setItem(STORAGE_KEYS.purchases, JSON.stringify(normalized.items));
           }
         });
         const u3 = subscribeCollection<SalesRecord>("sales", (items) => {
           if (items) {
-            setSales(items);
-            localStorage.setItem("devakusuma_sales", JSON.stringify(items));
+            const normalized = normalizeFirestoreCollectionInMemory("sales", items, validateAndNormalizeSalesRecord);
+            const mergedSales = mergeCloudAndOfflineSales(normalized.items);
+            salesRef.current = mergedSales;
+            setSales(mergedSales);
+            localStorage.setItem(STORAGE_KEYS.sales, JSON.stringify(mergedSales));
           }
         });
         const u4 = subscribeCollection<ExpenseRecord>("expenses", (items) => {
           if (items) {
-            setExpenses(items);
-            localStorage.setItem("devakusuma_expenses", JSON.stringify(items));
+            const normalized = normalizeFirestoreCollectionInMemory("expenses", items, validateAndNormalizeExpenseRecord);
+            expensesRef.current = normalized.items;
+            setExpenses(normalized.items);
+            localStorage.setItem(STORAGE_KEYS.expenses, JSON.stringify(normalized.items));
+          }
+        });
+        const u9 = subscribeCollection<StockAdjustmentRecord>("stockAdjustments", (items) => {
+          if (items) {
+            const normalized = normalizeFirestoreCollectionInMemory("stockAdjustments", items, validateAndNormalizeStockAdjustmentRecord);
+            stockAdjustmentsRef.current = normalized.items;
+            setStockAdjustments(normalized.items);
+            localStorage.setItem(STORAGE_KEYS.stockAdjustments, JSON.stringify(normalized.items));
           }
         });
         const u5 = subscribeCollection<ExpenseCategory>("expenseCategories", (items) => {
           if (items) {
-            setCategories(items);
-            localStorage.setItem("devakusuma_categories", JSON.stringify(items));
+            const normalized = normalizeFirestoreCollectionInMemory("expenseCategories", items, validateAndNormalizeCategoryRecord);
+            categoriesRef.current = normalized.items;
+            setCategories(normalized.items);
+            localStorage.setItem(STORAGE_KEYS.categories, JSON.stringify(normalized.items));
           }
         });
         const u8 = subscribeCollection<ExpenseSubcategory>("expenseSubcategories", (items) => {
           if (items) {
-            setSubcategories(items);
-            localStorage.setItem("devakusuma_subcategories", JSON.stringify(items));
+            const normalized = normalizeFirestoreCollectionInMemory("expenseSubcategories", items, validateAndNormalizeSubcategoryRecord);
+            subcategoriesRef.current = normalized.items;
+            setSubcategories(normalized.items);
+            localStorage.setItem(STORAGE_KEYS.subcategories, JSON.stringify(normalized.items));
           }
         });
-        const u6 = subscribeCollection<NurseryUser>("users", (items) => {
-          if (items) {
-            setUsersList(items);
-            localStorage.setItem("devakusuma_users", JSON.stringify(items));
-            
-            // Sync current user session so that if avatar/details are changed by other accounts, it reflects in this browser
-            const storedSession = localStorage.getItem("devakusuma_session_user");
-            if (storedSession) {
-              try {
-                const current = JSON.parse(storedSession) as NurseryUser;
-                const freshSelf = items.find((u) => u.username === current.username);
-                if (freshSelf) {
-                  setCurrentUser(freshSelf);
-                  localStorage.setItem("devakusuma_session_user", JSON.stringify(freshSelf));
-                }
-              } catch (e) {
-                console.error("Error syncing current user with real-time users:", e);
-              }
-            }
-          }
-        });
-        const u7 = subscribeCollection<{ id: string; logoUrl?: string }>("settings", (items) => {
-          if (items) {
-            const brandingDoc = items.find((item) => item.id === "branding");
+        // Single-document subscriptions on settings/branding & settings/invoiceCounters (least privilege; list is denied)
+        const uBranding = subscribeDocument<{ id: string; logoUrl?: string | null }>(
+          "settings",
+          "branding",
+          (brandingDoc) => {
             if (brandingDoc && brandingDoc.logoUrl) {
               setAppLogo(brandingDoc.logoUrl);
-              localStorage.setItem("devakusuma_logo_url", brandingDoc.logoUrl);
-            } else {
+              localStorage.setItem(STORAGE_KEYS.logoUrl, brandingDoc.logoUrl);
+            } else if (brandingDoc && brandingDoc.logoUrl === null) {
               setAppLogo("/logo.svg");
-              localStorage.removeItem("devakusuma_logo_url");
+              localStorage.removeItem(STORAGE_KEYS.logoUrl);
             }
           }
-        });
+        );
+        const uCounters = subscribeDocument<InvoiceCounterState>(
+          "settings",
+          "invoiceCounters",
+          (counterDoc) => {
+            if (counterDoc && counterDoc.countersByYear) {
+              const merged = mergeMonotonicCounters(counterDoc);
+              invoiceCountersRef.current = merged;
+              setInvoiceCounters(merged);
+              localStorage.setItem(STORAGE_KEYS.invoiceCounters, JSON.stringify(merged));
+            }
+          }
+        );
 
-        unsubscribes.push(u1, u2, u3, u4, u5, u6, u7, u8);
+        unsubscribes.push(u1, u2, u3, u4, u5, u8, u9, uBranding, uCounters);
+
+        // Operator Directory real-time sync (Owner syncs full directory; operator also monitors own profile)
+        if (permissions.manageUsers) {
+          const usrRes = await fetchCollection<NurseryUser>("users").catch(() => null);
+          if (!cancelled && usrRes) {
+            const normalized = normalizeFirestoreCollectionInMemory("users", usrRes, validateAndNormalizeUserRecord);
+            const mergedUsers = mergeUsersPreservingLocal(normalized.items);
+            setUsersList(mergedUsers);
+            localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(mergedUsers));
+          }
+
+          const uUsers = subscribeCollection<NurseryUser>("users", (items) => {
+            if (items) {
+              const normalized = normalizeFirestoreCollectionInMemory("users", items, validateAndNormalizeUserRecord);
+              const mergedUsers = mergeUsersPreservingLocal(normalized.items);
+              setUsersList(mergedUsers);
+              localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(mergedUsers));
+            }
+          });
+          unsubscribes.push(uUsers);
+        } else {
+          const uOwnProfile = subscribeDocument<NurseryUser>("users", currentUser.id, (docVal) => {
+            if (docVal) {
+              try {
+                const normalized = validateAndNormalizeUserRecord({ ...docVal, id: currentUser.id });
+                setUsersList((prev) => {
+                  const next = prev.some((u) => u.id === normalized.id)
+                    ? prev.map((u) => (u.id === normalized.id ? normalized : u))
+                    : [...prev, normalized];
+                  localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(next));
+                  return next;
+                });
+              } catch {
+                // Ignore invalid profile snapshot cleanly
+              }
+            }
+          });
+          unsubscribes.push(uOwnProfile);
+        }
       } catch (err) {
-        console.warn("Could not sync records from Firestore, using offline cache:", err);
+        console.warn("Could not sync records from Firestore, keeping LocalStorage intact:", err);
       }
     };
 
-    syncFromFirestore();
+    void syncFromFirestore();
 
     return () => {
+      cancelled = true;
+      window.removeEventListener("online", handleOnlineReconnect);
       unsubscribes.forEach((unsub) => unsub());
     };
-  }, []);
+  }, [isDemoMode, isAuthorized, currentUser?.id, permissions.manageUsers, permissions.createSale, permissions.restoreBackup, mergeUsersPreservingLocal]);
 
-  // System Handler: Manual Adding of Single Plant
-  const handleAddPlant = (item: Omit<InventoryItem, "id">) => {
-    const match = inventory.find(
-      (inv) =>
-        inv.plantName.toLowerCase() === item.plantName.toLowerCase() &&
-        inv.plantSize === item.plantSize
+  // Helper guards so Demo Sandbox mutations stay isolated from live Firestore & production LocalStorage
+  const persistSave = (collectionName: string, id: string, data: unknown) => {
+    if (!isDemoMode) {
+      saveItem(collectionName, id, data).catch(console.error);
+    }
+  };
+  const persistRemove = (collectionName: string, id: string) => {
+    if (!isDemoMode) {
+      removeItem(collectionName, id).catch(console.error);
+    }
+  };
+  const persistBatch = (operations: AtomicBatchOperation[]) => {
+    if (!isDemoMode && operations.length > 0) {
+      commitAtomicBatch(operations).catch(console.error);
+    }
+  };
+
+  // System Handler: Manual Adding of Single Plant (prevents accidental duplicate records)
+  const handleAddPlant = (item: Omit<InventoryItem, "id">): InventoryOperationResult<InventoryItem> => {
+    if (!permissions.editInventory) {
+      return { ok: false, error: "Permission denied: your role cannot modify inventory." };
+    }
+    const result = applyInventoryAdd(inventoryRef.current, item);
+    if (!result.ok || !result.data) {
+      return { ok: false, error: result.error };
+    }
+
+    const { nextInventory, createdItem } = result.data;
+    inventoryRef.current = nextInventory;
+    setInventory(nextInventory);
+    localStorage.setItem(storageKey(STORAGE_KEYS.inventory, STORAGE_KEYS.demoInventory), JSON.stringify(nextInventory));
+    persistSave("inventory", createdItem.id, createdItem);
+
+    return { ok: true, data: createdItem };
+  };
+
+  // System Handler: Excel Bulk Imports (audit-logged Physical Corrections on stock overwrites/additions)
+  const handleBulkImport = (
+    newItems: Omit<InventoryItem, "id">[],
+    overwriteExisting: boolean = true
+  ): InventoryOperationResult<{ count: number; adjustmentsCount: number }> => {
+    if (!permissions.editInventory) {
+      return { ok: false, error: "Permission denied: your role cannot import inventory." };
+    }
+    const result = applyInventoryBulkImport(
+      inventoryRef.current,
+      stockAdjustmentsRef.current,
+      newItems,
+      {
+        overwriteExisting,
+        operatorName: currentUser?.username || "Operator",
+      }
     );
 
-    let updatedList: InventoryItem[];
-    if (match) {
-      updatedList = inventory.map((inv) =>
-        inv.id === match.id
-          ? {
-              ...inv,
-              quantityAvailable: inv.quantityAvailable + item.quantityAvailable,
-              sellingPrice: item.sellingPrice || inv.sellingPrice,
-            }
-          : inv
-      );
-      const updatedMatch = updatedList.find((inv) => inv.id === match.id);
-      if (updatedMatch) {
-        saveItem("inventory", updatedMatch.id, updatedMatch).catch(console.error);
-      }
-    } else {
-      const newItem: InventoryItem = {
-        id: `inv-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-        ...item,
-      };
-      updatedList = [...inventory, newItem];
-      saveItem("inventory", newItem.id, newItem).catch(console.error);
+    if (!result.ok || !result.data) {
+      return { ok: false, error: result.error };
     }
 
-    setInventory(updatedList);
-    localStorage.setItem("devakusuma_inventory", JSON.stringify(updatedList));
+    const { nextInventory, nextAdjustments, mutatedInventoryItems, createdAdjustments } = result.data;
+    inventoryRef.current = nextInventory;
+    stockAdjustmentsRef.current = nextAdjustments;
+
+    setInventory(nextInventory);
+    setStockAdjustments(nextAdjustments);
+    localStorage.setItem(storageKey(STORAGE_KEYS.inventory, STORAGE_KEYS.demoInventory), JSON.stringify(nextInventory));
+    localStorage.setItem(
+      storageKey(STORAGE_KEYS.stockAdjustments, STORAGE_KEYS.demoStockAdjustments),
+      JSON.stringify(nextAdjustments)
+    );
+
+    const batchOps: AtomicBatchOperation[] = [
+      ...mutatedInventoryItems.map((inv) => ({
+        type: "set" as const,
+        collectionName: "inventory",
+        id: inv.id,
+        data: inv,
+      })),
+      ...createdAdjustments.map((adj) => ({
+        type: "set" as const,
+        collectionName: "stockAdjustments",
+        id: adj.id,
+        data: adj,
+      })),
+    ];
+    persistBatch(batchOps);
+
+    return {
+      ok: true,
+      data: {
+        count: newItems.length,
+        adjustmentsCount: createdAdjustments.length,
+      },
+    };
   };
 
-  // System Handler: Excel Bulk Imports (Tab-Separated or CSV Lists)
-  const handleBulkImport = (newItems: Omit<InventoryItem, "id">[], overwriteExisting: boolean = true) => {
-    const updatedInventory = [...inventory];
-    const itemsToSave: InventoryItem[] = [];
-
-    newItems.forEach((item) => {
-      const matchIdx = updatedInventory.findIndex(
-        (inv) =>
-          inv.plantName.trim().toLowerCase() === item.plantName.trim().toLowerCase() &&
-          inv.plantSize.trim().toLowerCase().replace(/\s+/g, '') === item.plantSize.trim().toLowerCase().replace(/\s+/g, '')
-      );
-
-      if (matchIdx !== -1) {
-        if (overwriteExisting) {
-          // Overwrite stock count with CSV value
-          updatedInventory[matchIdx].quantityAvailable = item.quantityAvailable;
-        } else {
-          // Add to existing stock count
-          updatedInventory[matchIdx].quantityAvailable += item.quantityAvailable;
-        }
-        if (item.sellingPrice) {
-          updatedInventory[matchIdx].sellingPrice = item.sellingPrice;
-        }
-        itemsToSave.push(updatedInventory[matchIdx]);
-      } else {
-        // Find if there is an existing plant size in the master size options that matches case-insensitively,
-        // otherwise capitalize words nicely.
-        let resolvedSize = item.plantSize.trim();
-        const availableSizes = ["1 ft", "2 ft", "3 ft", "4 ft", "5 ft", "Creeper", "Seedling", "Sapling"];
-        const matchSize = availableSizes.find(
-          (s) => s.toLowerCase().replace(/\s+/g, '') === resolvedSize.toLowerCase().replace(/\s+/g, '')
-        );
-        if (matchSize) {
-          resolvedSize = matchSize;
-        }
-
-        const newItem = {
-          id: `inv-bulk-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-          plantName: item.plantName.trim(),
-          plantSize: resolvedSize,
-          quantityAvailable: item.quantityAvailable,
-          sellingPrice: item.sellingPrice,
-        };
-        updatedInventory.push(newItem);
-        itemsToSave.push(newItem);
-      }
-    });
-
-    setInventory(updatedInventory);
-    localStorage.setItem("devakusuma_inventory", JSON.stringify(updatedInventory));
-    for (const item of itemsToSave) {
-      saveItem("inventory", item.id, item).catch(console.error);
+  // System Handler: Update/Edit Plant details (rejects duplicate collision or silent stock mutation)
+  const handleUpdatePlant = (updatedItem: InventoryItem): InventoryOperationResult<InventoryItem> => {
+    if (!permissions.editInventory) {
+      return { ok: false, error: "Permission denied: your role cannot edit inventory." };
     }
-    alert(`Successfully processed and imported ${newItems.length} plants to Live Inventory!`);
+    const result = applyInventoryUpdate(inventoryRef.current, updatedItem);
+    if (!result.ok || !result.data) {
+      return { ok: false, error: result.error };
+    }
+
+    const { nextInventory, updatedItem: cleanItem } = result.data;
+    inventoryRef.current = nextInventory;
+    setInventory(nextInventory);
+    localStorage.setItem(storageKey(STORAGE_KEYS.inventory, STORAGE_KEYS.demoInventory), JSON.stringify(nextInventory));
+    persistSave("inventory", cleanItem.id, cleanItem);
+
+    return { ok: true, data: cleanItem };
   };
 
-  // System Handler: Update/Edit Plant details
-  const handleUpdatePlant = (updatedItem: InventoryItem) => {
-    const updated = inventory.map((inv) => (inv.id === updatedItem.id ? updatedItem : inv));
-    setInventory(updated);
-    localStorage.setItem("devakusuma_inventory", JSON.stringify(updated));
-    saveItem("inventory", updatedItem.id, updatedItem).catch(console.error);
-  };
+  // System Handler: Delete Plant from Inventory (guards against wiping active non-zero stock)
+  const handleDeletePlant = (id: string): InventoryOperationResult => {
+    if (!permissions.editInventory) {
+      return { ok: false, error: "Permission denied: your role cannot delete inventory." };
+    }
+    const result = applyInventoryDelete(inventoryRef.current, [id]);
+    if (!result.ok || !result.data) {
+      return { ok: false, error: result.error };
+    }
 
-  // System Handler: Delete Plant from Inventory
-  const handleDeletePlant = (id: string) => {
-    const updated = inventory.filter((inv) => inv.id !== id);
-    setInventory(updated);
-    localStorage.setItem("devakusuma_inventory", JSON.stringify(updated));
-    removeItem("inventory", id).catch(console.error);
+    const { nextInventory } = result.data;
+    inventoryRef.current = nextInventory;
+    setInventory(nextInventory);
+    localStorage.setItem(storageKey(STORAGE_KEYS.inventory, STORAGE_KEYS.demoInventory), JSON.stringify(nextInventory));
+    persistRemove("inventory", id);
+
+    return { ok: true };
   };
 
   // System Handler: Mass Delete Plants from Inventory
-  const handleMassDeletePlants = (ids: string[]) => {
-    const updated = inventory.filter((inv) => !ids.includes(inv.id));
-    setInventory(updated);
-    localStorage.setItem("devakusuma_inventory", JSON.stringify(updated));
-    Promise.all(ids.map((id) => removeItem("inventory", id))).catch(console.error);
+  const handleMassDeletePlants = (ids: string[]): InventoryOperationResult => {
+    if (!permissions.editInventory) {
+      return { ok: false, error: "Permission denied: your role cannot delete inventory." };
+    }
+    const result = applyInventoryDelete(inventoryRef.current, ids);
+    if (!result.ok || !result.data) {
+      return { ok: false, error: result.error };
+    }
+
+    const { nextInventory, deletedIds } = result.data;
+    inventoryRef.current = nextInventory;
+    setInventory(nextInventory);
+    localStorage.setItem(storageKey(STORAGE_KEYS.inventory, STORAGE_KEYS.demoInventory), JSON.stringify(nextInventory));
+    persistBatch(
+      deletedIds.map((id) => ({
+        type: "delete",
+        collectionName: "inventory",
+        id,
+      }))
+    );
+
+    return { ok: true };
   };
 
-  // System Handler: Authentication SignIn / SignOut Actions
-  const handleSignIn = (user: NurseryUser) => {
-    setCurrentUser(user);
-    localStorage.setItem("devakusuma_session_user", JSON.stringify(user));
-    localStorage.setItem("active_user", user.username);
+  // System Handler: Controlled Stock Adjustment (Damaged, Dead, Missing, Physical Correction, Other)
+  const handleStockAdjustment = (input: {
+    inventoryId: string;
+    adjustmentType: StockAdjustmentType;
+    quantityChange: number;
+    reason: string;
+    date: string;
+  }): InventoryOperationResult<StockAdjustmentRecord> => {
+    if (!permissions.stockAdjust) {
+      return { ok: false, error: "Permission denied: your role cannot adjust stock." };
+    }
+    const result = applyStockAdjustment(inventoryRef.current, stockAdjustmentsRef.current, {
+      ...input,
+      operatorName: currentUser?.username || "Operator",
+    });
+
+    if (!result.ok || !result.data) {
+      return { ok: false, error: result.error };
+    }
+
+    const { nextInventory, nextAdjustments, mutatedInventoryItem, createdAdjustment } = result.data;
+    inventoryRef.current = nextInventory;
+    stockAdjustmentsRef.current = nextAdjustments;
+
+    setInventory(nextInventory);
+    setStockAdjustments(nextAdjustments);
+    localStorage.setItem(storageKey(STORAGE_KEYS.inventory, STORAGE_KEYS.demoInventory), JSON.stringify(nextInventory));
+    localStorage.setItem(
+      storageKey(STORAGE_KEYS.stockAdjustments, STORAGE_KEYS.demoStockAdjustments),
+      JSON.stringify(nextAdjustments)
+    );
+
+    persistBatch([
+      { type: "set", collectionName: "inventory", id: mutatedInventoryItem.id, data: mutatedInventoryItem },
+      { type: "set", collectionName: "stockAdjustments", id: createdAdjustment.id, data: createdAdjustment },
+    ]);
+
+    return { ok: true, data: createdAdjustment };
+  };
+
+  // System Handlers: Language Entry Gate, Profile+PIN Sign-In & Operator Profile Management
+  const handleConfirmEntryLanguage = (chosenLang: Language) => {
+    confirmEntryLanguage(chosenLang);
+    setLanguage(chosenLang, activeProfileId);
+    setEntryLangConfirmed(true);
+  };
+
+  const handleReturnToLanguageSelection = () => {
+    clearEntryLanguageConfirmation();
+    setEntryLangConfirmed(false);
+    setAuthError(null);
+  };
+
+  const handleSignInSuccess = (user: NurseryUser) => {
+    try {
+      window.sessionStorage.setItem(SESSION_PROFILE_KEY, user.id);
+    } catch {
+      // Ignore sessionStorage restrictions cleanly
+    }
+    localStorage.setItem(LAST_ACTIVE_KEY, Date.now().toString());
+    setAuthError(null);
+    setActiveProfileId(user.id);
+    setLanguage(language, user.id);
+    setTabDirection(1);
+    setActiveTab("dashboard");
+  };
+
+  const handleCreateFirstOwner = async (params: {
+    username: string;
+    pin: string;
+  }): Promise<{ ok: boolean; user?: NurseryUser; error?: string }> => {
+    const cleanName = params.username.trim();
+    if (!cleanName) {
+      return { ok: false, error: t("errOwnerNameRequired") };
+    }
+    if (!isValidPinFormat(params.pin)) {
+      return { ok: false, error: t("errPinFormat") };
+    }
+    const { pinHash, pinSalt } = await createPinCredentials(params.pin);
+    const newOwner: NurseryUser = {
+      id: `usr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      username: cleanName,
+      role: "Owner",
+      canonicalRole: "Owner",
+      pinHash,
+      pinSalt,
+      migrationStatus: "verified_migrated",
+      authTestedAt: new Date().toISOString(),
+      active: true,
+      avatarColor: "#1B4332",
+      avatarImage: null,
+    };
+    const nextUsers = [...usersList, newOwner];
+    setUsersList(nextUsers);
+    localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(nextUsers));
+    try {
+      await upsertOperatorProfile(newOwner);
+    } catch (err) {
+      console.warn("Saved first Owner locally; Firestore sync deferred:", err);
+    }
+    handleSignInSuccess(newOwner);
+    return { ok: true, user: newOwner };
   };
 
   const handleSignOut = () => {
@@ -534,604 +1082,854 @@ export default function App() {
   };
 
   const confirmSignOut = () => {
-    setCurrentUser(null);
-    localStorage.removeItem("devakusuma_session_user");
-    localStorage.removeItem("active_user");
     setShowSignOutModal(false);
+    setAuthError(null);
+    clearEntryLanguageConfirmation();
+    try {
+      window.sessionStorage.removeItem(SESSION_PROFILE_KEY);
+    } catch {
+      // Ignore
+    }
+    setActiveProfileId(null);
+    setEntryLangConfirmed(false);
+    setInventory([]);
+    setPurchases([]);
+    setSales([]);
+    setExpenses([]);
+    setStockAdjustments([]);
+    setCategories([]);
+    setSubcategories([]);
   };
 
-  // System Handler: Purchasing (Buy Records)
-  const handleAddPurchase = (record: Omit<PurchaseRecord, "id">, targetSellingPriceForNew: number) => {
-    const newPurchase: PurchaseRecord = {
-      id: `pur-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-      ...record,
-    };
+  const handleCreateOperatorProfile = async (params: {
+    username: string;
+    role: CanonicalRole;
+    pin: string;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (!permissions.manageUsers) {
+      return { ok: false, error: "Only the Owner can create operator profiles." };
+    }
+    const cleanName = params.username.trim();
+    if (!cleanName) {
+      return { ok: false, error: t("errOwnerNameRequired") };
+    }
+    if (!isValidPinFormat(params.pin)) {
+      return { ok: false, error: t("errPinFormat") };
+    }
+    try {
+      const { pinHash, pinSalt } = await createPinCredentials(params.pin);
+      const palette = ["#1B4332", "#3D405B", "#6B705C", "#8C5E3C", "#2A6F68"];
+      const created: NurseryUser = {
+        id: `usr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        username: cleanName,
+        role: params.role,
+        canonicalRole: params.role,
+        pinHash,
+        pinSalt,
+        migrationStatus: "verified_migrated",
+        authTestedAt: new Date().toISOString(),
+        active: true,
+        avatarColor: palette[usersList.length % palette.length],
+        avatarImage: null,
+      };
+      const nextUsers = [...usersList, created];
+      setUsersList(nextUsers);
+      localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(nextUsers));
+      await upsertOperatorProfile(created);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
 
-    const updatedPurchases = [...purchases, newPurchase];
-    setPurchases(updatedPurchases);
-    localStorage.setItem("devakusuma_purchases", JSON.stringify(updatedPurchases));
-    saveItem("purchases", newPurchase.id, newPurchase).catch(console.error);
+  const handleUpdateOperatorProfile = async (params: {
+    userId: string;
+    role: CanonicalRole;
+    active: boolean;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (!permissions.manageUsers) {
+      return { ok: false, error: "Only the Owner can update operator profiles." };
+    }
+    if (params.userId === currentUser?.id && (params.role !== "Owner" || !params.active)) {
+      return { ok: false, error: "Owner cannot demote or disable their own active Owner profile." };
+    }
+    const target = usersList.find((u) => u.id === params.userId);
+    if (!target) {
+      return { ok: false, error: "Operator profile not found." };
+    }
+    try {
+      const updated: NurseryUser = {
+        ...target,
+        role: params.role,
+        canonicalRole: params.role,
+        active: params.active,
+      };
+      const nextUsers = usersList.map((u) => (u.id === params.userId ? updated : u));
+      setUsersList(nextUsers);
+      localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(nextUsers));
+      await upsertOperatorProfile(updated);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
 
-    // Automatically create a corresponding business expense record
-    const associatedExpense: ExpenseRecord = {
-      id: `exp-${newPurchase.id}`,
-      date: record.purchaseDate,
-      category: "Stock Purchase",
-      subcategory: "Procurement",
-      description: `Stock Purchase: ${record.quantityPurchased}x ${record.plantName} (${record.plantSize})`,
-      amount: record.totalPurchaseCost,
-      paymentMode: "Other",
-      paidTo: record.supplierName,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
+  const handleResetOperatorPin = async (params: {
+    userId: string;
+    newPin: string;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (!permissions.manageUsers) {
+      return { ok: false, error: "Only the Owner can reset operator PINs." };
+    }
+    if (!isValidPinFormat(params.newPin)) {
+      return { ok: false, error: t("errPinFormat") };
+    }
+    const target = usersList.find((u) => u.id === params.userId);
+    if (!target) {
+      return { ok: false, error: "Operator profile not found." };
+    }
+    try {
+      const { pinHash, pinSalt } = await createPinCredentials(params.newPin);
+      const updated: NurseryUser = {
+        ...target,
+        pinHash,
+        pinSalt,
+        migrationStatus: "verified_migrated",
+        authTestedAt: new Date().toISOString(),
+      };
+      delete updated.pin;
 
-    const updatedExpenses = [...expenses, associatedExpense];
-    setExpenses(updatedExpenses);
-    localStorage.setItem("devakusuma_expenses", JSON.stringify(updatedExpenses));
-    saveItem("expenses", associatedExpense.id, associatedExpense).catch(console.error);
+      const nextUsers = usersList.map((u) => (u.id === params.userId ? updated : u));
+      setUsersList(nextUsers);
+      localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(nextUsers));
 
-    // Update inventory stock (Increase quantity)
-    const matchIdx = inventory.findIndex(
-      (inv) =>
-        inv.plantName.toLowerCase() === record.plantName.toLowerCase() &&
-        inv.plantSize === record.plantSize
+      try {
+        await updateOperatorPinCredentials({
+          userId: params.userId,
+          pinHash,
+          pinSalt,
+          clearLegacyPin: true,
+        });
+      } catch {
+        await upsertOperatorProfile(updated);
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
+  const handleDeleteOperatorProfile = async (
+    userId: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!permissions.manageUsers) {
+      return { ok: false, error: "Only the Owner can delete operator profiles." };
+    }
+    if (userId === currentUser?.id) {
+      return { ok: false, error: "You cannot delete the currently signed-in profile." };
+    }
+    const activeOwners = usersList.filter(
+      (u) => u.id !== userId && u.active !== false && resolveProfileRole(u) === "Owner"
+    );
+    const target = usersList.find((u) => u.id === userId);
+    if (target && resolveProfileRole(target) === "Owner" && activeOwners.length === 0) {
+      return { ok: false, error: "At least one active Owner profile must remain." };
+    }
+    try {
+      const nextUsers = usersList.filter((u) => u.id !== userId);
+      setUsersList(nextUsers);
+      localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(nextUsers));
+      await deleteOperatorProfile(userId);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
+  const handleChangeOwnPin = async (params: {
+    currentPin: string;
+    newPin: string;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (!isAuthorized || !currentUser) {
+      return { ok: false, error: "Not signed in." };
+    }
+    if (!isValidPinFormat(params.newPin)) {
+      return { ok: false, error: t("errPinFormat") };
+    }
+    const verified = await verifyProfilePin(currentUser, params.currentPin);
+    if (!verified) {
+      return { ok: false, error: t("errCurrentPinWrong") };
+    }
+    try {
+      const { pinHash, pinSalt } = await createPinCredentials(params.newPin);
+      const updated: NurseryUser = {
+        ...currentUser,
+        pinHash,
+        pinSalt,
+        migrationStatus: "verified_migrated",
+        authTestedAt: new Date().toISOString(),
+      };
+      delete updated.pin;
+
+      const nextUsers = usersList.map((u) => (u.id === currentUser.id ? updated : u));
+      setUsersList(nextUsers);
+      localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(nextUsers));
+
+      try {
+        await updateOperatorPinCredentials({
+          userId: currentUser.id,
+          pinHash,
+          pinSalt,
+          clearLegacyPin: true,
+        });
+      } catch {
+        await upsertOperatorProfile(updated);
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
+  const handleUpdateAvatar = async (
+    user: NurseryUser,
+    avatarImage: string | null
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isAuthorized) {
+      return { ok: false, error: "Not signed in." };
+    }
+    if (!permissions.manageUsers && user.id !== currentUser?.id) {
+      return { ok: false, error: "You can only update your own display picture." };
+    }
+    try {
+      await updateOperatorAvatar(user, avatarImage);
+      const updatedUser: NurseryUser = { ...user, avatarImage };
+      const nextUsers = usersList.map((u) => (u.id === user.id ? updatedUser : u));
+      setUsersList(nextUsers);
+      localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(nextUsers));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
+  // System Handler: Purchasing (Buy Records) — Atomic batch for purchase + expense + inventory
+  const handleAddPurchase = (
+    record: Omit<PurchaseRecord, "id">,
+    targetSellingPriceForNew: number
+  ): InventoryOperationResult<PurchaseRecord> => {
+    if (!permissions.createPurchase) {
+      return { ok: false, error: "Permission denied: your role cannot create purchases." };
+    }
+    const result = applyPurchaseAdd(
+      inventoryRef.current,
+      purchasesRef.current,
+      expensesRef.current,
+      record,
+      targetSellingPriceForNew
     );
 
-    const updatedInventory = [...inventory];
-    if (matchIdx !== -1) {
-      updatedInventory[matchIdx].quantityAvailable += record.quantityPurchased;
-      saveItem("inventory", updatedInventory[matchIdx].id, updatedInventory[matchIdx]).catch(console.error);
-    } else {
-      // Auto-create new variety in inventory if it does not exist
-      const newInvItem = {
-        id: `inv-p-${Date.now()}`,
-        plantName: record.plantName,
-        plantSize: record.plantSize,
-        quantityAvailable: record.quantityPurchased,
-        sellingPrice: targetSellingPriceForNew || Math.round(record.costPerUnit * 1.5),
+    if (!result.ok || !result.data) {
+      return { ok: false, error: result.error };
+    }
+
+    const { nextInventory, nextPurchases, nextExpenses, createdPurchase, createdExpense, mutatedInventoryItem } =
+      result.data;
+
+    inventoryRef.current = nextInventory;
+    purchasesRef.current = nextPurchases;
+    expensesRef.current = nextExpenses;
+
+    setPurchases(nextPurchases);
+    setExpenses(nextExpenses);
+    setInventory(nextInventory);
+
+    localStorage.setItem(storageKey(STORAGE_KEYS.purchases, STORAGE_KEYS.demoPurchases), JSON.stringify(nextPurchases));
+    localStorage.setItem(storageKey(STORAGE_KEYS.expenses, STORAGE_KEYS.demoExpenses), JSON.stringify(nextExpenses));
+    localStorage.setItem(storageKey(STORAGE_KEYS.inventory, STORAGE_KEYS.demoInventory), JSON.stringify(nextInventory));
+
+    persistBatch([
+      { type: "set", collectionName: "purchases", id: createdPurchase.id, data: createdPurchase },
+      { type: "set", collectionName: "expenses", id: createdExpense.id, data: createdExpense },
+      { type: "set", collectionName: "inventory", id: mutatedInventoryItem.id, data: mutatedInventoryItem },
+    ]);
+
+    return { ok: true, data: createdPurchase };
+  };
+
+  // System Handler: Sales Transaction & Atomic Firestore Sequence + Stock Commit (with clean offline fallback)
+  const handleAddSale = async (
+    record: Omit<SalesRecord, "id" | "invoiceNumber">
+  ): Promise<InventoryOperationResult<SalesRecord>> => {
+    if (!permissions.createSale) {
+      return { ok: false, error: "Permission denied: your role cannot create sales or invoices." };
+    }
+    const isBrowserOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+
+    const validationResult = applySaleAdd(
+      inventoryRef.current,
+      salesRef.current,
+      record,
+      currentUser?.username,
+      {
+        invoiceCounters: invoiceCountersRef.current,
+        offlinePendingSync: !isDemoMode && isBrowserOffline,
+      }
+    );
+    if (!validationResult.ok || !validationResult.data) {
+      return { ok: false, error: validationResult.error };
+    }
+
+    // Demo mode or explicit browser offline -> commit locally immediately (flagging pending sync in production)
+    if (isDemoMode || isBrowserOffline) {
+      const { nextInventory, nextSales, createdSale, nextInvoiceCounters } = validationResult.data;
+      inventoryRef.current = nextInventory;
+      salesRef.current = nextSales;
+      invoiceCountersRef.current = nextInvoiceCounters;
+
+      setSales(nextSales);
+      setInventory(nextInventory);
+      setInvoiceCounters(nextInvoiceCounters);
+
+      localStorage.setItem(storageKey(STORAGE_KEYS.sales, STORAGE_KEYS.demoSales), JSON.stringify(nextSales));
+      localStorage.setItem(storageKey(STORAGE_KEYS.inventory, STORAGE_KEYS.demoInventory), JSON.stringify(nextInventory));
+      localStorage.setItem(
+        storageKey(STORAGE_KEYS.invoiceCounters, STORAGE_KEYS.demoInvoiceCounters),
+        JSON.stringify(nextInvoiceCounters)
+      );
+      return { ok: true, data: createdSale };
+    }
+
+    // Online production mode -> Atomic Firestore Transaction guarantees unique multi-device invoice number & live cloud stock
+    try {
+      const txResult = await commitOnlineSaleTransaction({
+        saleDraft: validationResult.data.createdSale,
+        affectedInventoryItems: inventoryRef.current,
+        existingSales: salesRef.current,
+        fallbackCounters: invoiceCountersRef.current,
+      });
+
+      const updatedById = new Map(txResult.mutatedInventoryItems.map((i) => [i.id, i]));
+      const nextInventory = inventoryRef.current.map((item) => updatedById.get(item.id) ?? item);
+      const nextSales = [...salesRef.current, txResult.committedSale];
+      const nextCounters = advanceInvoiceCounters(
+        txResult.nextCounters,
+        txResult.committedSale.invoiceNumber
+      );
+
+      inventoryRef.current = nextInventory;
+      salesRef.current = nextSales;
+      invoiceCountersRef.current = nextCounters;
+
+      setSales(nextSales);
+      setInventory(nextInventory);
+      setInvoiceCounters(nextCounters);
+
+      localStorage.setItem(STORAGE_KEYS.sales, JSON.stringify(nextSales));
+      localStorage.setItem(STORAGE_KEYS.inventory, JSON.stringify(nextInventory));
+      localStorage.setItem(STORAGE_KEYS.invoiceCounters, JSON.stringify(nextCounters));
+
+      return { ok: true, data: txResult.committedSale };
+    } catch (err) {
+      if (isBusinessStockError(err)) {
+        return { ok: false, error: extractBusinessStockErrorMessage(err) };
+      }
+
+      // Network interruption during commit -> preserve provisional offline invoice for reconciliation on reconnect
+      console.warn("Firestore online transaction unavailable; recording provisional offline invoice:", err);
+      const offlineSale: SalesRecord = {
+        ...validationResult.data.createdSale,
+        offlinePendingSync: true,
       };
-      updatedInventory.push(newInvItem);
-      saveItem("inventory", newInvItem.id, newInvItem).catch(console.error);
-    }
+      const nextInventory = validationResult.data.nextInventory;
+      const nextSales = [...salesRef.current, offlineSale];
+      const nextCounters = validationResult.data.nextInvoiceCounters;
 
-    setInventory(updatedInventory);
-    localStorage.setItem("devakusuma_inventory", JSON.stringify(updatedInventory));
+      inventoryRef.current = nextInventory;
+      salesRef.current = nextSales;
+      invoiceCountersRef.current = nextCounters;
+
+      setSales(nextSales);
+      setInventory(nextInventory);
+      setInvoiceCounters(nextCounters);
+
+      localStorage.setItem(STORAGE_KEYS.sales, JSON.stringify(nextSales));
+      localStorage.setItem(STORAGE_KEYS.inventory, JSON.stringify(nextInventory));
+      localStorage.setItem(STORAGE_KEYS.invoiceCounters, JSON.stringify(nextCounters));
+
+      return { ok: true, data: offlineSale };
+    }
   };
 
-  // System Handler: Sales Transaction & PDF Receipt Register
-  const handleAddSale = (record: Omit<SalesRecord, "id" | "invoiceNumber">): SalesRecord => {
-    // Generate simple auto-increment Invoice number
-    const currentYear = new Date().getFullYear();
-    const sequenceCount = sales.length + 1;
-    const paddedSequence = String(sequenceCount).padStart(3, "0");
-    const generatedInvoiceNumber = `DS-INV-${currentYear}-${paddedSequence}`;
-
-    const newSale: SalesRecord = {
-      id: `sal-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-      invoiceNumber: generatedInvoiceNumber,
-      ...record,
-    };
-
-    const updatedSales = [...sales, newSale];
-    setSales(updatedSales);
-    localStorage.setItem("devakusuma_sales", JSON.stringify(updatedSales));
-    saveItem("sales", newSale.id, newSale).catch(console.error);
-
-    const updatedInventory = [...inventory];
-
-    // Decrease Inventory quantity
-    if (newSale.items && newSale.items.length > 0) {
-      newSale.items.forEach((item) => {
-        const matchedIdx = updatedInventory.findIndex(
-          (inv) =>
-            inv.plantName.toLowerCase() === item.plantName.toLowerCase() &&
-            inv.plantSize.toLowerCase() === item.size.toLowerCase()
-        );
-        if (matchedIdx !== -1) {
-          updatedInventory[matchedIdx].quantityAvailable = Math.max(
-            0,
-            updatedInventory[matchedIdx].quantityAvailable - item.quantity
-          );
-          saveItem("inventory", updatedInventory[matchedIdx].id, updatedInventory[matchedIdx]).catch(console.error);
-        } else {
-          // Auto-create new variety in inventory for custom sizes sold directly
-          const newInvItem = {
-            id: `inv-p-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-            plantName: item.plantName,
-            plantSize: item.size,
-            quantityAvailable: 0,
-            sellingPrice: item.sellingPrice,
-          };
-          updatedInventory.push(newInvItem);
-          saveItem("inventory", newInvItem.id, newInvItem).catch(console.error);
-        }
-      });
-    } else if (newSale.plantName && newSale.plantSize) {
-      // Legacy single-item fallback
-      const matchedIdx = updatedInventory.findIndex(
-        (inv) =>
-          inv.plantName.toLowerCase() === newSale.plantName!.toLowerCase() &&
-          inv.plantSize.toLowerCase() === newSale.plantSize!.toLowerCase()
-      );
-
-      if (matchedIdx !== -1) {
-        updatedInventory[matchedIdx].quantityAvailable = Math.max(
-          0,
-          updatedInventory[matchedIdx].quantityAvailable - (newSale.quantitySold || 0)
-        );
-        saveItem("inventory", updatedInventory[matchedIdx].id, updatedInventory[matchedIdx]).catch(console.error);
-      } else {
-        const newInvItem = {
-          id: `inv-p-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-          plantName: newSale.plantName!,
-          plantSize: newSale.plantSize!,
-          quantityAvailable: 0,
-          sellingPrice: newSale.sellingPrice || 0,
-        };
-        updatedInventory.push(newInvItem);
-        saveItem("inventory", newInvItem.id, newInvItem).catch(console.error);
-      }
+  // System Handler: Soft-Cancel Sale (preserves historical invoice & number, restores stock strictly once)
+  const handleDeleteSale = (saleId: string, reason?: string): InventoryOperationResult => {
+    if (!permissions.editOrCancelSale) {
+      return { ok: false, error: "Permission denied: only Owner or Manager can cancel invoices." };
+    }
+    const result = applySaleCancel(inventoryRef.current, salesRef.current, saleId, {
+      cancelledBy: currentUser?.username || "Operator",
+      reason: reason || "Cancelled invoice",
+    });
+    if (!result.ok || !result.data) {
+      return { ok: false, error: result.error };
     }
 
-    setInventory(updatedInventory);
-    localStorage.setItem("devakusuma_inventory", JSON.stringify(updatedInventory));
+    const { nextInventory, nextSales, cancelledSale, mutatedInventoryItems } = result.data;
+    inventoryRef.current = nextInventory;
+    salesRef.current = nextSales;
 
-    return newSale; // Returns sale for modal trigger
-  };
+    setSales(nextSales);
+    setInventory(nextInventory);
 
-  // System Handler: Delete / Cancel Sale
-  const handleDeleteSale = (saleId: string) => {
-    const saleToDelete = sales.find((s) => s.id === saleId);
-    if (!saleToDelete) return;
+    localStorage.setItem(storageKey(STORAGE_KEYS.sales, STORAGE_KEYS.demoSales), JSON.stringify(nextSales));
+    localStorage.setItem(storageKey(STORAGE_KEYS.inventory, STORAGE_KEYS.demoInventory), JSON.stringify(nextInventory));
 
-    // Remove from local sales state
-    const updatedSales = sales.filter((s) => s.id !== saleId);
-    setSales(updatedSales);
-    localStorage.setItem("devakusuma_sales", JSON.stringify(updatedSales));
-    removeItem("sales", saleId).catch(console.error);
+    persistBatch([
+      { type: "set", collectionName: "sales", id: cancelledSale.id, data: cancelledSale },
+      ...mutatedInventoryItems.map((inv) => ({
+        type: "set" as const,
+        collectionName: "inventory",
+        id: inv.id,
+        data: inv,
+      })),
+    ]);
 
-    const updatedInventory = [...inventory];
-
-    // Rollback Inventory: add the quantity back
-    if (saleToDelete.items && saleToDelete.items.length > 0) {
-      saleToDelete.items.forEach((item) => {
-        const matchedIdx = updatedInventory.findIndex(
-          (inv) =>
-            inv.plantName.toLowerCase() === item.plantName.toLowerCase() &&
-            inv.plantSize.toLowerCase() === item.size.toLowerCase()
-        );
-        if (matchedIdx !== -1) {
-          updatedInventory[matchedIdx].quantityAvailable += item.quantity;
-          saveItem("inventory", updatedInventory[matchedIdx].id, updatedInventory[matchedIdx]).catch(console.error);
-        }
-      });
-    } else if (saleToDelete.plantName && saleToDelete.plantSize) {
-      const matchedIdx = updatedInventory.findIndex(
-        (inv) =>
-          inv.plantName.toLowerCase() === saleToDelete.plantName!.toLowerCase() &&
-          inv.plantSize === saleToDelete.plantSize
-      );
-
-      if (matchedIdx !== -1) {
-        updatedInventory[matchedIdx].quantityAvailable += (saleToDelete.quantitySold || 0);
-        saveItem("inventory", updatedInventory[matchedIdx].id, updatedInventory[matchedIdx]).catch(console.error);
-      }
-    }
-
-    setInventory(updatedInventory);
-    localStorage.setItem("devakusuma_inventory", JSON.stringify(updatedInventory));
+    return { ok: true };
   };
 
   // System Handler: Update / Edit Sale
-  const handleUpdateSale = (updatedSale: SalesRecord) => {
-    const oldSale = sales.find((s) => s.id === updatedSale.id);
-    if (!oldSale) return;
-
-    // Update sales state
-    const updatedSales = sales.map((s) => (s.id === updatedSale.id ? updatedSale : s));
-    setSales(updatedSales);
-    localStorage.setItem("devakusuma_sales", JSON.stringify(updatedSales));
-    saveItem("sales", updatedSale.id, updatedSale).catch(console.error);
-
-    // Sync Inventory stock for legacy only (dynamic multi-item has editable customer/date and does not edit quantity post-sale)
-    if (!(updatedSale.items && updatedSale.items.length > 0) && updatedSale.plantName) {
-      // Diff in quantity sold
-      const oldQty = oldSale.quantitySold || 0;
-      const newQty = updatedSale.quantitySold || 0;
-      const diffQty = oldQty - newQty;
-
-      const matchedIdx = inventory.findIndex(
-        (inv) =>
-          inv.plantName.toLowerCase() === updatedSale.plantName!.toLowerCase() &&
-          inv.plantSize === updatedSale.plantSize
-      );
-
-      if (matchedIdx !== -1) {
-        const updatedInventory = [...inventory];
-        updatedInventory[matchedIdx].quantityAvailable = Math.max(
-          0,
-          updatedInventory[matchedIdx].quantityAvailable + diffQty
-        );
-        setInventory(updatedInventory);
-        localStorage.setItem("devakusuma_inventory", JSON.stringify(updatedInventory));
-        saveItem("inventory", updatedInventory[matchedIdx].id, updatedInventory[matchedIdx]).catch(console.error);
-      }
+  const handleUpdateSale = (updatedSale: SalesRecord): InventoryOperationResult<SalesRecord> => {
+    if (!permissions.editOrCancelSale) {
+      return { ok: false, error: "Permission denied: only Owner or Manager can edit invoices." };
     }
+    const result = applySaleUpdate(inventoryRef.current, salesRef.current, updatedSale);
+    if (!result.ok || !result.data) {
+      return { ok: false, error: result.error };
+    }
+
+    const { nextInventory, nextSales, updatedSale: cleanSale, mutatedInventoryItems } = result.data;
+    inventoryRef.current = nextInventory;
+    salesRef.current = nextSales;
+
+    setSales(nextSales);
+    setInventory(nextInventory);
+
+    localStorage.setItem(storageKey(STORAGE_KEYS.sales, STORAGE_KEYS.demoSales), JSON.stringify(nextSales));
+    localStorage.setItem(storageKey(STORAGE_KEYS.inventory, STORAGE_KEYS.demoInventory), JSON.stringify(nextInventory));
+
+    persistBatch([
+      { type: "set", collectionName: "sales", id: cleanSale.id, data: cleanSale },
+      ...mutatedInventoryItems.map((inv) => ({
+        type: "set" as const,
+        collectionName: "inventory",
+        id: inv.id,
+        data: inv,
+      })),
+    ]);
+
+    return { ok: true, data: cleanSale };
   };
 
-  // System Handler: Delete Purchase
-  const handleDeletePurchase = (purchaseId: string) => {
-    const purchaseToDelete = purchases.find((p) => p.id === purchaseId);
-    if (!purchaseToDelete) return;
-
-    // Remove from purchases state
-    const updatedPurchases = purchases.filter((p) => p.id !== purchaseId);
-    setPurchases(updatedPurchases);
-    localStorage.setItem("devakusuma_purchases", JSON.stringify(updatedPurchases));
-    removeItem("purchases", purchaseId).catch(console.error);
-
-    // Automatically remove corresponding expense record
-    const associatedExpenseId = `exp-${purchaseId}`;
-    const updatedExpenses = expenses.filter((e) => e.id !== associatedExpenseId);
-    setExpenses(updatedExpenses);
-    localStorage.setItem("devakusuma_expenses", JSON.stringify(updatedExpenses));
-    removeItem("expenses", associatedExpenseId).catch(console.error);
-
-    // Rollback Inventory: subtract the purchased quantity
-    const matchedIdx = inventory.findIndex(
-      (inv) =>
-        inv.plantName.toLowerCase() === purchaseToDelete.plantName.toLowerCase() &&
-        inv.plantSize === purchaseToDelete.plantSize
+  // System Handler: Delete Purchase (rejects unsafe deletion if purchased stock has already been sold)
+  const handleDeletePurchase = (purchaseId: string): InventoryOperationResult => {
+    if (!permissions.deletePurchase) {
+      return { ok: false, error: "Permission denied: only the Owner can delete purchases." };
+    }
+    const result = applyPurchaseDelete(
+      inventoryRef.current,
+      purchasesRef.current,
+      expensesRef.current,
+      purchaseId
     );
 
-    if (matchedIdx !== -1) {
-      const updatedInventory = [...inventory];
-      updatedInventory[matchedIdx].quantityAvailable = Math.max(
-        0,
-        updatedInventory[matchedIdx].quantityAvailable - purchaseToDelete.quantityPurchased
-      );
-      setInventory(updatedInventory);
-      localStorage.setItem("devakusuma_inventory", JSON.stringify(updatedInventory));
-      saveItem("inventory", updatedInventory[matchedIdx].id, updatedInventory[matchedIdx]).catch(console.error);
+    if (!result.ok || !result.data) {
+      return { ok: false, error: result.error };
     }
+
+    const { nextInventory, nextPurchases, nextExpenses, deletedExpenseId, mutatedInventoryItem } = result.data;
+    inventoryRef.current = nextInventory;
+    purchasesRef.current = nextPurchases;
+    expensesRef.current = nextExpenses;
+
+    setPurchases(nextPurchases);
+    setExpenses(nextExpenses);
+    setInventory(nextInventory);
+
+    localStorage.setItem(storageKey(STORAGE_KEYS.purchases, STORAGE_KEYS.demoPurchases), JSON.stringify(nextPurchases));
+    localStorage.setItem(storageKey(STORAGE_KEYS.expenses, STORAGE_KEYS.demoExpenses), JSON.stringify(nextExpenses));
+    localStorage.setItem(storageKey(STORAGE_KEYS.inventory, STORAGE_KEYS.demoInventory), JSON.stringify(nextInventory));
+
+    persistBatch([
+      { type: "delete", collectionName: "purchases", id: purchaseId },
+      { type: "delete", collectionName: "expenses", id: deletedExpenseId },
+      { type: "set", collectionName: "inventory", id: mutatedInventoryItem.id, data: mutatedInventoryItem },
+    ]);
+
+    return { ok: true };
   };
 
-  // System Handler: Update Purchase
-  const handleUpdatePurchase = (updatedPurchase: PurchaseRecord) => {
-    const oldPurchase = purchases.find((p) => p.id === updatedPurchase.id);
-    if (!oldPurchase) return;
-
-    // Diff in quantity purchased (if old had 10 and we change to 12, we add 2 more stock)
-    const diffQty = updatedPurchase.quantityPurchased - oldPurchase.quantityPurchased;
-
-    // Update purchases state
-    const updatedPurchases = purchases.map((p) => (p.id === updatedPurchase.id ? updatedPurchase : p));
-    setPurchases(updatedPurchases);
-    localStorage.setItem("devakusuma_purchases", JSON.stringify(updatedPurchases));
-    saveItem("purchases", updatedPurchase.id, updatedPurchase).catch(console.error);
-
-    // Automatically update the corresponding expense record in sync
-    const associatedExpenseId = `exp-${updatedPurchase.id}`;
-    const existingExpense = expenses.find((e) => e.id === associatedExpenseId);
-    if (existingExpense) {
-      const updatedExpense: ExpenseRecord = {
-        ...existingExpense,
-        date: updatedPurchase.purchaseDate,
-        description: `Stock Purchase: ${updatedPurchase.quantityPurchased}x ${updatedPurchase.plantName} (${updatedPurchase.plantSize})`,
-        amount: updatedPurchase.totalPurchaseCost,
-        paidTo: updatedPurchase.supplierName,
-        updatedAt: new Date().toISOString(),
-      };
-      const updatedExpenses = expenses.map((e) => (e.id === associatedExpenseId ? updatedExpense : e));
-      setExpenses(updatedExpenses);
-      localStorage.setItem("devakusuma_expenses", JSON.stringify(updatedExpenses));
-      saveItem("expenses", updatedExpense.id, updatedExpense).catch(console.error);
-    } else {
-      // Re-create the expense record if missing
-      const associatedExpense: ExpenseRecord = {
-        id: associatedExpenseId,
-        date: updatedPurchase.purchaseDate,
-        category: "Stock Purchase",
-        subcategory: "Procurement",
-        description: `Stock Purchase: ${updatedPurchase.quantityPurchased}x ${updatedPurchase.plantName} (${updatedPurchase.plantSize})`,
-        amount: updatedPurchase.totalPurchaseCost,
-        paymentMode: "Other",
-        paidTo: updatedPurchase.supplierName,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      const updatedExpenses = [...expenses, associatedExpense];
-      setExpenses(updatedExpenses);
-      localStorage.setItem("devakusuma_expenses", JSON.stringify(updatedExpenses));
-      saveItem("expenses", associatedExpense.id, associatedExpense).catch(console.error);
+  // System Handler: Update Purchase (atomically reverses old contribution, validates, and applies updated contribution)
+  const handleUpdatePurchase = (updatedPurchase: PurchaseRecord): InventoryOperationResult<PurchaseRecord> => {
+    if (!permissions.editPurchase) {
+      return { ok: false, error: "Permission denied: your role cannot edit purchases." };
     }
-
-    // Sync Inventory stock
-    const matchedIdx = inventory.findIndex(
-      (inv) =>
-        inv.plantName.toLowerCase() === updatedPurchase.plantName.toLowerCase() &&
-        inv.plantSize === updatedPurchase.plantSize
+    const result = applyPurchaseUpdate(
+      inventoryRef.current,
+      purchasesRef.current,
+      expensesRef.current,
+      updatedPurchase
     );
 
-    if (matchedIdx !== -1) {
-      const updatedInventory = [...inventory];
-      updatedInventory[matchedIdx].quantityAvailable = Math.max(
-        0,
-        updatedInventory[matchedIdx].quantityAvailable + diffQty
-      );
-      setInventory(updatedInventory);
-      localStorage.setItem("devakusuma_inventory", JSON.stringify(updatedInventory));
-      saveItem("inventory", updatedInventory[matchedIdx].id, updatedInventory[matchedIdx]).catch(console.error);
+    if (!result.ok || !result.data) {
+      return { ok: false, error: result.error };
     }
+
+    const { nextInventory, nextPurchases, nextExpenses, updatedPurchase: cleanPurchase, updatedExpense, mutatedInventoryItems } =
+      result.data;
+
+    inventoryRef.current = nextInventory;
+    purchasesRef.current = nextPurchases;
+    expensesRef.current = nextExpenses;
+
+    setPurchases(nextPurchases);
+    setExpenses(nextExpenses);
+    setInventory(nextInventory);
+
+    localStorage.setItem(storageKey(STORAGE_KEYS.purchases, STORAGE_KEYS.demoPurchases), JSON.stringify(nextPurchases));
+    localStorage.setItem(storageKey(STORAGE_KEYS.expenses, STORAGE_KEYS.demoExpenses), JSON.stringify(nextExpenses));
+    localStorage.setItem(storageKey(STORAGE_KEYS.inventory, STORAGE_KEYS.demoInventory), JSON.stringify(nextInventory));
+
+    persistBatch([
+      { type: "set", collectionName: "purchases", id: cleanPurchase.id, data: cleanPurchase },
+      { type: "set", collectionName: "expenses", id: updatedExpense.id, data: updatedExpense },
+      ...mutatedInventoryItems.map((inv) => ({
+        type: "set" as const,
+        collectionName: "inventory",
+        id: inv.id,
+        data: inv,
+      })),
+    ]);
+
+    return { ok: true, data: cleanPurchase };
   };
 
   // Expense Handler: Add new Expense
   const handleAddExpense = (newExpData: Omit<ExpenseRecord, "id" | "createdAt" | "updatedAt">) => {
+    if (!permissions.createOrEditExpense) return;
     const newExpense: ExpenseRecord = {
       id: `exp-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
       ...newExpData,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    
-    const updatedExpenses = [...expenses, newExpense];
+
+    const updatedExpenses = [...expensesRef.current, newExpense];
+    expensesRef.current = updatedExpenses;
     setExpenses(updatedExpenses);
-    localStorage.setItem("devakusuma_expenses", JSON.stringify(updatedExpenses));
-    saveItem("expenses", newExpense.id, newExpense).catch(console.error);
+    localStorage.setItem(storageKey(STORAGE_KEYS.expenses, STORAGE_KEYS.demoExpenses), JSON.stringify(updatedExpenses));
+    persistSave("expenses", newExpense.id, newExpense);
   };
 
-  // Expense Handler: Update Expense
-  const handleUpdateExpense = (updatedExpense: ExpenseRecord) => {
-    const updatedExpenses = expenses.map((e) => (e.id === updatedExpense.id ? updatedExpense : e));
+  // Expense Handler: Update Expense (blocks direct edits to purchase-linked expenses to prevent procurement accounting desync)
+  const handleUpdateExpense = (updatedExpense: ExpenseRecord): InventoryOperationResult => {
+    if (!permissions.createOrEditExpense) {
+      return { ok: false, error: "Permission denied: your role cannot edit expenses." };
+    }
+    const existing = expensesRef.current.find((e) => e.id === updatedExpense.id);
+    if (existing && isLinkedPurchaseExpense(existing, purchasesRef.current)) {
+      return {
+        ok: false,
+        error: "This record is automatically linked to a Stock Purchase. Edit the source entry in the Purchases tab instead.",
+      };
+    }
+    const updatedExpenses = expensesRef.current.map((e) => (e.id === updatedExpense.id ? updatedExpense : e));
+    expensesRef.current = updatedExpenses;
     setExpenses(updatedExpenses);
-    localStorage.setItem("devakusuma_expenses", JSON.stringify(updatedExpenses));
-    saveItem("expenses", updatedExpense.id, updatedExpense).catch(console.error);
+    localStorage.setItem(storageKey(STORAGE_KEYS.expenses, STORAGE_KEYS.demoExpenses), JSON.stringify(updatedExpenses));
+    persistSave("expenses", updatedExpense.id, updatedExpense);
+    return { ok: true };
   };
 
-  // Expense Handler: Delete Expense
-  const handleDeleteExpense = (id: string) => {
-    const updatedExpenses = expenses.filter((e) => e.id !== id);
+  // Expense Handler: Delete Expense (blocks direct deletion of purchase-linked expenses to preserve integrity)
+  const handleDeleteExpense = (id: string): InventoryOperationResult => {
+    if (!permissions.deleteExpenseOrCategory) {
+      return { ok: false, error: "Permission denied: only the Owner can delete expenses." };
+    }
+    const existing = expensesRef.current.find((e) => e.id === id);
+    if (existing && isLinkedPurchaseExpense(existing, purchasesRef.current)) {
+      return {
+        ok: false,
+        error: "Linked Stock Purchase entries cannot be deleted directly from Expenses. Manage them from the Purchases tab.",
+      };
+    }
+    const updatedExpenses = expensesRef.current.filter((e) => e.id !== id);
+    expensesRef.current = updatedExpenses;
     setExpenses(updatedExpenses);
-    localStorage.setItem("devakusuma_expenses", JSON.stringify(updatedExpenses));
-    removeItem("expenses", id).catch(console.error);
+    localStorage.setItem(storageKey(STORAGE_KEYS.expenses, STORAGE_KEYS.demoExpenses), JSON.stringify(updatedExpenses));
+    persistRemove("expenses", id);
+    return { ok: true };
   };
 
-  // Expense Handler: Add Custom Category
+  // Expense Handler: Add Custom Category (ref-backed to prevent stale-closure drops during bulk import)
   const handleAddCategory = (categoryName: string) => {
+    if (!permissions.createOrEditExpense) return;
+    const cleanName = categoryName.trim();
+    if (!cleanName) return;
+    if (categoriesRef.current.some((c) => c.name.trim().toLowerCase() === cleanName.toLowerCase())) {
+      return;
+    }
     const newCategory: ExpenseCategory = {
       id: `cat-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-      name: categoryName,
+      name: cleanName,
     };
-    const updatedCategories = [...categories, newCategory];
+    const updatedCategories = [...categoriesRef.current, newCategory];
+    categoriesRef.current = updatedCategories;
     setCategories(updatedCategories);
-    localStorage.setItem("devakusuma_categories", JSON.stringify(updatedCategories));
-    saveItem("expenseCategories", newCategory.id, newCategory).catch(console.error);
+    localStorage.setItem(storageKey(STORAGE_KEYS.categories, STORAGE_KEYS.demoCategories), JSON.stringify(updatedCategories));
+    persistSave("expenseCategories", newCategory.id, newCategory);
   };
 
-  // Expense Handler: Add Custom Subcategory
+  // Expense Handler: Add Custom Subcategory (ref-backed)
   const handleAddSubcategory = (categoryName: string, name: string) => {
+    if (!permissions.createOrEditExpense) return;
+    const cleanCat = categoryName.trim();
+    const cleanName = name.trim();
+    if (!cleanCat || !cleanName) return;
+    if (
+      subcategoriesRef.current.some(
+        (s) =>
+          s.categoryName.trim().toLowerCase() === cleanCat.toLowerCase() &&
+          s.name.trim().toLowerCase() === cleanName.toLowerCase()
+      )
+    ) {
+      return;
+    }
     const newSub: ExpenseSubcategory = {
       id: `sub-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-      categoryName,
-      name,
+      categoryName: cleanCat,
+      name: cleanName,
     };
-    const updated = [...subcategories, newSub];
+    const updated = [...subcategoriesRef.current, newSub];
+    subcategoriesRef.current = updated;
     setSubcategories(updated);
-    localStorage.setItem("devakusuma_subcategories", JSON.stringify(updated));
-    saveItem("expenseSubcategories", newSub.id, newSub).catch(console.error);
+    localStorage.setItem(storageKey(STORAGE_KEYS.subcategories, STORAGE_KEYS.demoSubcategories), JSON.stringify(updated));
+    persistSave("expenseSubcategories", newSub.id, newSub);
   };
 
   // Expense Handler: Delete Subcategory
   const handleDeleteSubcategory = (id: string) => {
-    const updated = subcategories.filter((s) => s.id !== id);
+    if (!permissions.deleteExpenseOrCategory) return;
+    const updated = subcategoriesRef.current.filter((s) => s.id !== id);
+    subcategoriesRef.current = updated;
     setSubcategories(updated);
-    localStorage.setItem("devakusuma_subcategories", JSON.stringify(updated));
-    removeItem("expenseSubcategories", id).catch(console.error);
+    localStorage.setItem(storageKey(STORAGE_KEYS.subcategories, STORAGE_KEYS.demoSubcategories), JSON.stringify(updated));
+    persistRemove("expenseSubcategories", id);
   };
 
-  // Wipe statistics reset (for easy demo testing)
+  // Isolated Demo Sandbox Launch / Reset (NEVER wipes or clears live production LocalStorage or Firestore)
   const handleResetData = () => {
+    if (!permissions.restoreBackup) return;
     setShowResetModal(true);
   };
 
   const confirmResetData = () => {
-    const invIds = inventory.map((i) => i.id);
-    const purIds = purchases.map((i) => i.id);
-    const salIds = sales.map((i) => i.id);
-    const expIds = expenses.map((i) => i.id);
-    const catIds = categories.map((i) => i.id);
-    const subIds = subcategories.map((i) => i.id);
+    if (!permissions.restoreBackup) return;
+    localStorage.setItem(STORAGE_KEYS.demoMode, "true");
+    localStorage.setItem(STORAGE_KEYS.demoInventory, JSON.stringify(INITIAL_INVENTORY));
+    localStorage.setItem(STORAGE_KEYS.demoPurchases, JSON.stringify(INITIAL_PURCHASES));
+    localStorage.setItem(STORAGE_KEYS.demoSales, JSON.stringify(INITIAL_SALES));
+    localStorage.setItem(STORAGE_KEYS.demoExpenses, JSON.stringify(INITIAL_EXPENSES));
+    localStorage.setItem(STORAGE_KEYS.demoStockAdjustments, JSON.stringify([]));
+    localStorage.setItem(STORAGE_KEYS.demoCategories, JSON.stringify([]));
+    localStorage.setItem(STORAGE_KEYS.demoSubcategories, JSON.stringify([]));
 
-    clearCollection("inventory", invIds).catch((err) => console.error("Error clearing inventory:", err));
-    clearCollection("purchases", purIds).catch((err) => console.error("Error clearing purchases:", err));
-    clearCollection("sales", salIds).catch((err) => console.error("Error clearing sales:", err));
-    clearCollection("expenses", expIds).catch((err) => console.error("Error clearing expenses:", err));
-    clearCollection("expenseCategories", catIds).catch((err) => console.error("Error clearing categories:", err));
-    clearCollection("expenseSubcategories", subIds).catch((err) => console.error("Error clearing subcategories:", err));
+    inventoryRef.current = INITIAL_INVENTORY;
+    purchasesRef.current = INITIAL_PURCHASES;
+    salesRef.current = INITIAL_SALES;
+    expensesRef.current = INITIAL_EXPENSES;
+    stockAdjustmentsRef.current = [];
+    categoriesRef.current = [];
+    subcategoriesRef.current = [];
 
-    localStorage.removeItem("devakusuma_inventory");
-    localStorage.removeItem("devakusuma_purchases");
-    localStorage.removeItem("devakusuma_sales");
-    localStorage.removeItem("devakusuma_expenses");
-    localStorage.removeItem("devakusuma_categories");
-    localStorage.removeItem("devakusuma_subcategories");
+    setIsDemoMode(true);
     setInventory(INITIAL_INVENTORY);
     setPurchases(INITIAL_PURCHASES);
     setSales(INITIAL_SALES);
     setExpenses(INITIAL_EXPENSES);
+    setStockAdjustments([]);
     setCategories([]);
     setSubcategories([]);
-    
-    // Also save the resets to localStorage so they are persisted immediately
-    localStorage.setItem("devakusuma_inventory", JSON.stringify(INITIAL_INVENTORY));
-    localStorage.setItem("devakusuma_purchases", JSON.stringify(INITIAL_PURCHASES));
-    localStorage.setItem("devakusuma_sales", JSON.stringify(INITIAL_SALES));
-    localStorage.setItem("devakusuma_expenses", JSON.stringify(INITIAL_EXPENSES));
-    
     setShowResetModal(false);
   };
 
-  if (showSplash) {
-    return (
-      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0C120E] text-[#FAFAF8] overflow-hidden select-none font-sans">
-        {/* Soft, luxury ambient glow in logo brand colors */}
-        <motion.div
-          initial={{ opacity: 0, scale: 0.7 }}
-          animate={{ opacity: [0.12, 0.24, 0.15], scale: [1, 1.25, 1.1] }}
-          transition={{ 
-            duration: 5, 
-            repeat: Infinity, 
-            repeatType: "mirror", 
-            ease: "easeInOut" 
-          }}
-          className="absolute w-[450px] h-[450px] rounded-full bg-gradient-to-tr from-[#1B382B] to-[#D4AF37] filter blur-[120px] pointer-events-none"
-        />
+  const handleExitDemoSandbox = () => {
+    localStorage.removeItem(STORAGE_KEYS.demoMode);
+    setIsDemoMode(false);
+  };
 
-        <div className="relative z-10 flex flex-col items-center text-center max-w-sm px-6">
-          {/* Stylized Pot with Sprout Logo */}
-          <div className="w-48 h-48 mb-6 flex items-center justify-center relative">
-            <motion.div
-              initial={{ opacity: 0, rotate: 0 }}
-              animate={{ opacity: 0.45, rotate: 360 }}
-              transition={{ duration: 15, repeat: Infinity, ease: "linear" }}
-              className="absolute -inset-3 border border-dashed border-[#72E088]/30 rounded-full pointer-events-none"
-            />
-            <motion.div
-              initial={{ opacity: 0, rotate: 360 }}
-              animate={{ opacity: 0.15, rotate: 0 }}
-              transition={{ duration: 25, repeat: Infinity, ease: "linear" }}
-              className="absolute -inset-5 border border-dotted border-[#4A5D4E]/20 rounded-full pointer-events-none"
-            />
-            
-            <motion.div
-              initial={{ opacity: 0, scale: 0.7, y: 15 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              transition={{
-                type: "spring",
-                stiffness: 85,
-                damping: 14,
-                delay: 0.1
-              }}
-              className="relative flex flex-col items-center justify-center w-36 h-36 border border-[#4A5D4E]/40 rounded-full bg-[#111A13]/90 shadow-2xl backdrop-blur-sm p-4 overflow-hidden"
-            >
-              <motion.div
-                initial={{ scale: 0, rotate: -15 }}
-                animate={{ scale: 1, rotate: 0 }}
-                transition={{ delay: 0.35, duration: 0.8, ease: "easeOut" }}
-              >
-                <NeonPlantLogo className="w-24 h-24" />
-              </motion.div>
-            </motion.div>
-          </div>
+  const handleRestoreLocalBackup = (bundle: NurseryBackupBundle): { success: boolean; error?: string } => {
+    if (!permissions.restoreBackup) {
+      return { success: false, error: "Permission denied: only the Owner can restore backups." };
+    }
+    if (isDemoMode) {
+      localStorage.removeItem(STORAGE_KEYS.demoMode);
+      setIsDemoMode(false);
+    }
+    const result = restoreBackupToLocalStorage(bundle);
+    if (!result.success) return result;
 
-          {/* Title Header with Elegant Letter Spacing */}
-          <motion.h1
-            initial={{ opacity: 0, letterSpacing: "0.05em", y: 15 }}
-            animate={{ opacity: 1, letterSpacing: "0.15em", y: 0 }}
-            transition={{ delay: 0.45, duration: 1.0, ease: [0.16, 1, 0.3, 1] }}
-            className="font-serif italic text-3.5xl font-extrabold tracking-wider text-white"
-          >
-            Devakusuma
-          </motion.h1>
+    const restoredAdj = bundle.data.stockAdjustments ?? [];
+    inventoryRef.current = bundle.data.inventory;
+    purchasesRef.current = bundle.data.purchases;
+    salesRef.current = bundle.data.sales;
+    expensesRef.current = bundle.data.expenses;
+    stockAdjustmentsRef.current = restoredAdj;
+    categoriesRef.current = bundle.data.expenseCategories;
+    subcategoriesRef.current = bundle.data.expenseSubcategories;
 
-          <motion.p
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 0.9, y: 0 }}
-            transition={{ delay: 0.7, duration: 0.8, ease: "easeOut" }}
-            className="text-[11px] md:text-xs font-sans font-extrabold uppercase tracking-[0.25em] text-[#72E088] mt-3"
-          >
-            Nursery Management System
-          </motion.p>
-          
-          <motion.p
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 0.5 }}
-            transition={{ delay: 0.9, duration: 0.8 }}
-            className="text-[8px] font-mono uppercase tracking-[0.18em] text-[#a3b18a] mt-2"
-          >
-            Botanical Stock & Invoice Ledger
-          </motion.p>
+    setInventory(bundle.data.inventory);
+    setPurchases(bundle.data.purchases);
+    setSales(bundle.data.sales);
+    setExpenses(bundle.data.expenses);
+    setStockAdjustments(restoredAdj);
+    setCategories(bundle.data.expenseCategories);
+    setSubcategories(bundle.data.expenseSubcategories);
+    if (bundle.data.users.length > 0) {
+      setUsersList(bundle.data.users);
+    }
+    setAppLogo(bundle.data.settings.branding.logoUrl || "/logo.svg");
+    return { success: true };
+  };
 
-          {/* Gold highlight luxury progress bar */}
-          <div className="w-32 h-[1.5px] bg-white/10 my-6 relative overflow-hidden rounded-full">
-            <motion.div
-              initial={{ left: "-100%" }}
-              animate={{ left: "100%" }}
-              transition={{ duration: 1.9, repeat: 0, ease: "easeInOut", delay: 0.3 }}
-              className="absolute inset-0 bg-gradient-to-r from-transparent via-[#D4AF37] to-transparent"
-            />
-          </div>
-
-          {/* Micro loading logs sequence */}
-          <div className="h-6 overflow-hidden relative w-64">
-            <motion.span
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: [0, 1, 1, 0], y: [15, 0, 0, -15] }}
-              transition={{ times: [0, 0.1, 0.9, 1], duration: 1.1, delay: 0.2 }}
-              className="block text-[8px] font-mono text-white/40 uppercase tracking-[0.15em] w-full"
-            >
-              Establishing secure seed connect...
-            </motion.span>
-            <motion.span
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: [0, 1, 1, 0], y: [15, 0, 0, -15] }}
-              transition={{ times: [0, 0.1, 0.9, 1], duration: 1.1, delay: 1.2 }}
-              className="block text-[8px] font-mono text-white/40 uppercase tracking-[0.15em] absolute top-0 left-0 w-full"
-            >
-              Calibrating botanical stocks...
-            </motion.span>
-            <motion.span
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4, delay: 2.3 }}
-              className="block text-[8px] font-mono text-[#72E088] uppercase tracking-[0.15em] font-bold absolute top-0 left-0 w-full"
-            >
-              Ledger synchronized &bull; live
-            </motion.span>
-          </div>
-        </div>
-
-        {/* Absolute decorative bottom notes */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 0.35 }}
-          transition={{ delay: 1.2, duration: 1 }}
-          className="absolute bottom-8 text-[8px] font-sans text-white/40 tracking-[0.3em] uppercase"
-        >
-          Kadiyam, India &bull; Est. 1977
-        </motion.div>
-      </div>
-    );
-  }
-
-  if (!currentUser) {
-    return (
-      <AnimatePresence mode="wait">
-        <motion.div
-          key="sign-in-screen"
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -10 }}
-          transition={{ duration: 0.4, ease: "easeOut" }}
-          className="min-h-screen"
-        >
-          <SignInView onSignInSuccess={handleSignIn} />
-        </motion.div>
-      </AnimatePresence>
-    );
-  }
+  const appScreenKey = showSplash
+    ? "splash-screen"
+    : !entryLangConfirmed
+      ? "language-selection-home"
+      : !isAuthorized || !currentUser
+        ? "sign-in-screen"
+        : "main-workspace";
 
   return (
-    <div className="min-h-screen bg-editorial-bg text-editorial-text flex flex-col font-serif" id="devakusuma-root">
+    <MotionConfig reducedMotion="user">
+      <AnimatePresence mode="wait">
+        {appScreenKey === "splash-screen" && (
+          <motion.div
+            key="splash-screen"
+            onClick={() => setShowSplash(false)}
+            initial={{ opacity: 1 }}
+            exit={{ opacity: 0, scale: 1.015 }}
+            transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+            className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0C120E] text-[#FAFAF8] overflow-hidden select-none font-sans cursor-pointer"
+          >
+            {/* Soft ambient glow in brand colors */}
+            <motion.div
+              initial={{ opacity: 0, scale: 0.7 }}
+              animate={{ opacity: [0.14, 0.28, 0.18], scale: [1, 1.22, 1.1] }}
+              transition={{
+                duration: 4,
+                repeat: Infinity,
+                repeatType: "mirror",
+                ease: "easeInOut",
+              }}
+              className="absolute w-[420px] h-[420px] rounded-full bg-gradient-to-tr from-[#1B382B] to-[#D4AF37] filter blur-[120px] pointer-events-none"
+            />
+
+            <div className="relative z-10 flex flex-col items-center text-center max-w-sm px-6">
+              <div className="w-40 h-40 mb-5 flex items-center justify-center relative">
+                <motion.div
+                  initial={{ opacity: 0, rotate: 0 }}
+                  animate={{ opacity: 0.45, rotate: 360 }}
+                  transition={{ duration: 14, repeat: Infinity, ease: "linear" }}
+                  className="absolute -inset-2 border border-dashed border-[#72E088]/30 rounded-full pointer-events-none"
+                />
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.75, y: 12 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  transition={{ type: "spring", stiffness: 110, damping: 15, delay: 0.05 }}
+                  className="relative flex items-center justify-center w-32 h-32 border border-[#4A5D4E]/40 rounded-full bg-[#111A13]/90 shadow-2xl backdrop-blur-sm p-3"
+                >
+                  <NeonPlantLogo className="w-22 h-22" />
+                </motion.div>
+              </div>
+
+              <motion.h1
+                initial={{ opacity: 0, letterSpacing: "0.06em", y: 10 }}
+                animate={{ opacity: 1, letterSpacing: "0.14em", y: 0 }}
+                transition={{ delay: 0.2, duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
+                className="font-serif italic text-3xl sm:text-4xl font-extrabold text-white"
+              >
+                Devakusuma
+              </motion.h1>
+
+              <div className="w-28 h-[1.5px] bg-white/10 mt-6 relative overflow-hidden rounded-full">
+                <motion.div
+                  initial={{ left: "-100%" }}
+                  animate={{ left: "100%" }}
+                  transition={{ duration: 1.25, ease: "easeInOut", delay: 0.1 }}
+                  className="absolute inset-0 bg-gradient-to-r from-transparent via-[#D4AF37] to-transparent"
+                />
+              </div>
+            </div>
+          </motion.div>
+        )}
+
+        {/* Step 1: Home Language Selection Gate FIRST (English or తెలుగు) */}
+        {appScreenKey === "language-selection-home" && (
+          <motion.div
+            key="language-selection-home"
+            initial={{ opacity: 0, y: 14, scale: 0.992 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -12, scale: 0.994 }}
+            transition={SCREEN_TRANSITION}
+            className="min-h-screen"
+          >
+            <LanguageSelectionView
+              initialLanguage={getGlobalSavedLanguage()}
+              hasSavedPreference={hasGlobalSavedLanguage()}
+              onConfirmLanguage={handleConfirmEntryLanguage}
+            />
+          </motion.div>
+        )}
+
+        {/* Step 2: Profile + PIN Sign-In Gate ONLY (No Google Auth), rendered in selected language */}
+        {appScreenKey === "sign-in-screen" && (
+          <motion.div
+            key="sign-in-screen"
+            initial={{ opacity: 0, y: 14, scale: 0.992 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -12, scale: 0.994 }}
+            transition={SCREEN_TRANSITION}
+            className="min-h-screen"
+          >
+            <SignInView
+              profiles={usersList}
+              profilesLoading={profilesLoading}
+              authError={authError}
+              onSignInSuccess={handleSignInSuccess}
+              onCreateFirstOwner={handleCreateFirstOwner}
+              onChangeLanguage={handleReturnToLanguageSelection}
+            />
+          </motion.div>
+        )}
+
+        {appScreenKey === "main-workspace" && currentUser && (
+          <motion.div
+            key="main-workspace"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={SCREEN_TRANSITION}
+            className="min-h-screen bg-editorial-bg text-editorial-text flex flex-col font-serif overflow-x-clip"
+            id="devakusuma-root"
+          >
       {/* Editorial Navigation Toolbar */}
-      <nav className="h-16 md:h-20 px-6 md:px-10 border-b border-editorial-primary/20 flex items-center justify-between bg-white/60 backdrop-blur-md sticky top-0 z-20 shrink-0">
-        <div className="flex items-center gap-3">
+      <nav className="h-16 md:h-20 px-4 md:px-6 lg:px-10 border-b border-editorial-primary/20 flex items-center justify-between bg-white/60 backdrop-blur-md sticky top-0 z-20 shrink-0 gap-2">
+        <div className="flex items-center gap-2.5 md:gap-3 min-w-0">
           {canEditBranding ? (
             <div 
-              className="relative group cursor-pointer" 
+              className="relative group cursor-pointer shrink-0" 
               onClick={() => setShowBrandingModal(true)}
-              title="Click to edit member display pictures"
+              title={t("clickEditPicturesTitle")}
             >
               <NeonPlantLogo className="w-10 h-10 md:w-14 md:h-14 transition-all group-hover:scale-105 group-hover:brightness-95" />
               <div className="absolute -bottom-1 -right-1 bg-editorial-primary text-white p-1 rounded-full shadow-xs opacity-80 group-hover:opacity-100 transition-opacity">
@@ -1141,87 +1939,58 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <NeonPlantLogo className="w-10 h-10 md:w-14 md:h-14" />
+            <NeonPlantLogo className="w-10 h-10 md:w-14 md:h-14 shrink-0" />
           )}
-          <div>
-            <span className="text-sm md:text-2xl font-bold tracking-tight text-editorial-dark font-serif italic">{t("nurseryTitle")}</span>
-            <span className="text-[10px] font-sans uppercase tracking-widest text-editorial-primary/70 ml-2 font-medium">{t("farmOs")}</span>
+          <div className="min-w-0">
+            <span className="text-sm md:text-lg lg:text-2xl font-bold tracking-tight text-editorial-dark font-serif italic truncate inline-block align-middle max-w-[180px] md:max-w-[170px] lg:max-w-none">{t("nurseryTitle")}</span>
+            <span className="hidden lg:inline-block text-[10px] font-sans uppercase tracking-widest text-editorial-primary/70 ml-2 font-medium">{t("farmOs")}</span>
           </div>
         </div>
 
         {/* Dynamic Navigation Tabs menu in Editorial Style - Hidden on Mobile */}
-        <div className="hidden md:flex items-center gap-4" id="desktop-tabs">
-          <div className="flex gap-1">
-            <button
-              id="tab-dashboard"
-              onClick={() => setActiveTab("dashboard")}
-              className={`px-4 md:px-5 py-2 rounded-full text-xs font-sans uppercase tracking-widest font-bold transition-colors ${
-                activeTab === "dashboard"
-                  ? "bg-editorial-primary text-white"
-                  : "text-editorial-text hover:bg-editorial-primary/10"
-              }`}
-            >
-              {t("dashboard")}
-            </button>
-
-            <button
-              id="tab-inventory"
-              onClick={() => setActiveTab("inventory")}
-              className={`px-4 md:px-5 py-2 rounded-full text-xs font-sans uppercase tracking-widest font-bold transition-colors ${
-                activeTab === "inventory"
-                  ? "bg-editorial-primary text-white"
-                  : "text-editorial-text hover:bg-editorial-primary/10"
-              }`}
-            >
-              {t("inventory")}
-            </button>
-
-            <button
-              id="tab-purchase"
-              onClick={() => setActiveTab("purchase")}
-              className={`px-4 md:px-5 py-2 rounded-full text-xs font-sans uppercase tracking-widest font-bold transition-colors ${
-                activeTab === "purchase"
-                  ? "bg-editorial-primary text-white"
-                  : "text-editorial-text hover:bg-editorial-primary/10"
-              }`}
-            >
-              {t("purchase")}
-            </button>
-
-            <button
-              id="tab-sales"
-              onClick={() => setActiveTab("sales")}
-              className={`px-4 md:px-5 py-2 rounded-full text-xs font-sans uppercase tracking-widest font-bold transition-colors ${
-                activeTab === "sales"
-                  ? "bg-editorial-primary text-white"
-                  : "text-editorial-text hover:bg-editorial-primary/10"
-              }`}
-            >
-              {t("sales")}
-            </button>
-
-            <button
-              id="tab-expenses"
-              onClick={() => setActiveTab("expenses")}
-              className={`px-4 md:px-5 py-2 rounded-full text-xs font-sans uppercase tracking-widest font-bold transition-colors ${
-                activeTab === "expenses"
-                  ? "bg-editorial-primary text-white"
-                  : "text-editorial-text hover:bg-editorial-primary/10"
-              }`}
-            >
-              {t("expenses")}
-            </button>
-
+        <div className="hidden md:flex items-center gap-2 lg:gap-4 min-w-0" id="desktop-tabs">
+          <div className="relative flex gap-1 overflow-x-auto p-1 rounded-full bg-editorial-primary/[0.04]" role="tablist" aria-label="Workspace Sections">
+            {NAV_TABS.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <motion.button
+                  key={tab.id}
+                  id={tab.desktopId}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => switchTab(tab.id)}
+                  whileTap={{ scale: 0.96 }}
+                  transition={{ duration: 0.14 }}
+                  className={`relative px-3 lg:px-5 py-2 rounded-full text-xs font-sans font-bold transition-colors duration-200 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-editorial-primary/50 ${
+                    language === "en" ? "uppercase tracking-widest" : "tracking-normal"
+                  } ${
+                    isActive
+                      ? "text-white"
+                      : "text-editorial-text/80 hover:text-editorial-dark"
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="desktop-active-tab-pill"
+                      transition={TAB_INDICATOR_SPRING}
+                      className="absolute inset-0 rounded-full bg-editorial-primary shadow-sm shadow-editorial-primary/25 pointer-events-none"
+                    />
+                  )}
+                  <span className="relative z-10">{t(tab.labelKey)}</span>
+                </motion.button>
+              );
+            })}
           </div>
 
           <div className="h-6 w-[1px] bg-editorial-primary/20" />
 
           {/* Operator Badge and Sign-Out in Header */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 lg:gap-3">
             <div 
               className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold font-sans shadow-xs shrink-0 select-none overflow-hidden cursor-pointer hover:ring-2 hover:ring-editorial-primary/45 transition-all"
               style={{ backgroundColor: currentUser.avatarImage ? undefined : currentUser.avatarColor }}
-              title={`${currentUser.username} (${currentUser.role}) - Click for Profile & Settings`}
+              title={`${currentUser.username} (${translateRole(currentUser.role, language)}) - ${t("profileAndSettings")}`}
               onClick={() => setShowBrandingModal(true)}
             >
               {currentUser.avatarImage ? (
@@ -1235,14 +2004,14 @@ export default function App() {
                 {currentUser.username}
               </span>
               <span className="block text-[9px] font-sans uppercase tracking-wider text-editorial-primary/70 font-semibold mt-0.5">
-                {currentUser.role}
+                {translateRole(currentUser.role, language)}
               </span>
             </div>
             <button
               type="button"
               onClick={() => setShowBrandingModal(true)}
               className="p-1.5 rounded-lg border border-editorial-primary/15 hover:border-editorial-primary hover:bg-stone-50 text-editorial-primary/70 transition cursor-pointer"
-              title="Profile & Settings"
+              title={t("profileAndSettings")}
             >
               <User className="w-3.5 h-3.5 text-editorial-primary" />
             </button>
@@ -1251,7 +2020,7 @@ export default function App() {
                id="desktop-sign-out-btn"
                onClick={handleSignOut}
                className="p-1.5 rounded-lg border border-editorial-primary/15 hover:border-red-200 hover:bg-red-50 text-editorial-primary/70 hover:text-red-700 transition cursor-pointer"
-               title="Sign Out / Switch Operator"
+               title={t("switchOperator")}
              >
                <LogOut className="w-3.5 h-3.5" />
              </button>
@@ -1259,11 +2028,11 @@ export default function App() {
          </div>
  
          {/* Mobile logout/user indicator */}
-         <div className="flex md:hidden items-center gap-2">
+         <div className="flex md:hidden items-center gap-2 shrink-0">
            <div 
              className="w-7 h-7 rounded-full flex items-center justify-center text-white text-[10px] font-bold font-sans shadow-xs shrink-0 select-none overflow-hidden cursor-pointer ring-1 ring-editorial-primary/10 hover:ring-2 hover:ring-editorial-primary/40 transition-all"
              style={{ backgroundColor: currentUser.avatarImage ? undefined : currentUser.avatarColor }}
-             title={`${currentUser.username} - Tap for Profile & Settings`}
+             title={`${currentUser.username} - ${t("profileAndSettings")}`}
              onClick={() => setShowBrandingModal(true)}
            >
              {currentUser.avatarImage ? (
@@ -1276,82 +2045,140 @@ export default function App() {
             type="button"
             onClick={handleSignOut}
             className="p-1.5 rounded-lg border border-editorial-primary/15 hover:bg-red-50 text-editorial-primary/80 hover:text-red-700 transition cursor-pointer"
-            title="Sign Out / Switch Operator"
+            title={t("switchOperator")}
           >
             <LogOut className="w-3.5 h-3.5" />
           </button>
         </div>
       </nav>
 
-      {/* Main Container Section */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 pb-28 md:p-10 space-y-8">
-        {activeTab === "dashboard" && (
-          <DashboardView
-            inventory={inventory}
-            purchases={purchases}
-            sales={sales}
-            expenses={expenses}
-            onDeleteSale={handleDeleteSale}
-            onUpdateSale={handleUpdateSale}
-            onDeletePurchase={handleDeletePurchase}
-            onUpdatePurchase={handleUpdatePurchase}
-            isReadOnly={isReadOnly}
-          />
-        )}
+      {/* Migration Safety Alert (shown only if a local migration failed and rolled back) */}
+      {migrationReport?.status === "failed" && showMigrationBanner && (
+        <div className="bg-amber-50 border-b border-amber-200 px-6 py-3 text-xs text-amber-900 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+            <span>
+              <strong>{t("safeMigrationNoticeTitle")}</strong>{" "}
+              {t("safeMigrationNoticeBody", { error: migrationReport.error || "" })}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowMigrationBanner(false)}
+            className="text-[10px] font-sans font-bold uppercase tracking-wider px-2.5 py-1 rounded border border-amber-300 hover:bg-amber-100 cursor-pointer shrink-0"
+          >
+            {t("dismiss")}
+          </button>
+        </div>
+      )}
 
-        {activeTab === "inventory" && (
-          <InventoryView
-            inventory={inventory}
-            onAddPlant={handleAddPlant}
-            onBulkImport={handleBulkImport}
-            onUpdatePlant={handleUpdatePlant}
-            onDeletePlant={handleDeletePlant}
-            onMassDeletePlants={handleMassDeletePlants}
-            isReadOnly={isReadOnly}
-            onRestockTrigger={handleRestockTrigger}
-          />
-        )}
+      {/* Isolated Demo Sandbox Banner */}
+      {isDemoMode && (
+        <div className="bg-emerald-50 border-b border-emerald-200 px-6 py-2.5 text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 font-sans font-semibold">
+            <Sprout className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>{t("demoSandboxActiveBanner")}</span>
+          </div>
+          <button
+            type="button"
+            id="exit-demo-sandbox-btn"
+            onClick={handleExitDemoSandbox}
+            className="px-3 py-1 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-sans font-bold uppercase tracking-wider cursor-pointer transition"
+          >
+            {t("returnToLiveLedger")}
+          </button>
+        </div>
+      )}
 
-        {activeTab === "purchase" && (
-          <PurchaseView
-            inventory={inventory}
-            purchases={purchases}
-            onAddPurchase={handleAddPurchase}
-            onDeletePurchase={handleDeletePurchase}
-            onUpdatePurchase={handleUpdatePurchase}
-            isReadOnly={isReadOnly}
-            prefilledPurchase={prefilledPurchase}
-            onClearPrefilled={() => setPrefilledPurchase(null)}
-          />
-        )}
+      {/* Main Container Section — Directional GPU-Composited Tab Transitions */}
+      <main className="flex-1 max-w-7xl w-full mx-auto p-4 pb-28 md:p-10 overflow-x-clip">
+        <AnimatePresence mode="wait" initial={false} custom={tabDirection}>
+          <motion.div
+            key={activeTab}
+            custom={tabDirection}
+            variants={TAB_PANEL_VARIANTS}
+            initial="enter"
+            animate="center"
+            exit="exit"
+            role="tabpanel"
+            className="space-y-8 tab-panel-gpu"
+          >
+            {activeTab === "dashboard" && (
+              <DashboardView
+                inventory={inventory}
+                purchases={purchases}
+                sales={sales}
+                expenses={expenses}
+                stockAdjustments={stockAdjustments}
+                onDeleteSale={handleDeleteSale}
+                onUpdateSale={handleUpdateSale}
+                onDeletePurchase={handleDeletePurchase}
+                onUpdatePurchase={handleUpdatePurchase}
+                isReadOnly={isReadOnly}
+                canEditOrCancelSale={permissions.editOrCancelSale}
+                canEditPurchase={permissions.editPurchase}
+                canDeletePurchase={permissions.deletePurchase}
+              />
+            )}
 
-        {activeTab === "sales" && (
-          <SalesView
-            inventory={inventory}
-            sales={sales}
-            onAddSale={handleAddSale}
-            onDeleteSale={handleDeleteSale}
-            onUpdateSale={handleUpdateSale}
-            isReadOnly={isReadOnly}
-          />
-        )}
+            {activeTab === "inventory" && (
+              <InventoryView
+                inventory={inventory}
+                stockAdjustments={stockAdjustments}
+                onAddPlant={handleAddPlant}
+                onBulkImport={handleBulkImport}
+                onUpdatePlant={handleUpdatePlant}
+                onDeletePlant={handleDeletePlant}
+                onMassDeletePlants={handleMassDeletePlants}
+                onStockAdjustment={handleStockAdjustment}
+                isReadOnly={!permissions.editInventory}
+                onRestockTrigger={handleRestockTrigger}
+              />
+            )}
 
-        {activeTab === "expenses" && (
-          <ExpensesView
-            expenses={expenses}
-            categories={categories}
-            subcategories={subcategories}
-            onAddExpense={handleAddExpense}
-            onUpdateExpense={handleUpdateExpense}
-            onDeleteExpense={handleDeleteExpense}
-            onAddCategory={handleAddCategory}
-            onAddSubcategory={handleAddSubcategory}
-            onDeleteSubcategory={handleDeleteSubcategory}
-            isReadOnly={isReadOnly}
-          />
-        )}
+            {activeTab === "purchase" && (
+              <PurchaseView
+                inventory={inventory}
+                purchases={purchases}
+                onAddPurchase={handleAddPurchase}
+                onDeletePurchase={handleDeletePurchase}
+                onUpdatePurchase={handleUpdatePurchase}
+                isReadOnly={!permissions.createPurchase}
+                canDeletePurchase={permissions.deletePurchase}
+                prefilledPurchase={prefilledPurchase}
+                onClearPrefilled={() => setPrefilledPurchase(null)}
+              />
+            )}
 
+            {activeTab === "sales" && (
+              <SalesView
+                inventory={inventory}
+                sales={sales}
+                onAddSale={handleAddSale}
+                onDeleteSale={handleDeleteSale}
+                onUpdateSale={handleUpdateSale}
+                isReadOnly={!permissions.createSale}
+                canEditOrCancelSale={permissions.editOrCancelSale}
+              />
+            )}
 
+            {activeTab === "expenses" && (
+              <ExpensesView
+                expenses={expenses}
+                categories={categories}
+                subcategories={subcategories}
+                onAddExpense={handleAddExpense}
+                onUpdateExpense={handleUpdateExpense}
+                onDeleteExpense={handleDeleteExpense}
+                onAddCategory={handleAddCategory}
+                onAddSubcategory={handleAddSubcategory}
+                onDeleteSubcategory={handleDeleteSubcategory}
+                isReadOnly={!permissions.createOrEditExpense}
+                canDeleteExpense={permissions.deleteExpenseOrCategory}
+              />
+            )}
+          </motion.div>
+        </AnimatePresence>
       </main>
 
       {/* Editorial Footer */}
@@ -1368,7 +2195,7 @@ export default function App() {
         </div>
         
         <div className="flex items-center justify-center md:justify-end text-[10px] uppercase tracking-[0.15em] text-editorial-primary/75 font-sans">
-          {!isReadOnly && (
+          {permissions.restoreBackup && (
             <button
               id="reset-db-btn"
               onClick={handleResetData}
@@ -1384,83 +2211,78 @@ export default function App() {
       {/* Dynamic Navigation Tabs menu in Editorial Style - Sticky / Permanent Bottom Bar on Mobile */}
       <div 
         id="mobile-bottom-tabs" 
-        className="fixed bottom-0 left-0 right-0 md:hidden bg-white/95 backdrop-blur-md border-t border-editorial-primary/15 flex items-center justify-around py-2 px-2 z-40 shadow-[0_-4px_12px_rgba(0,0,0,0.08)] h-16 shrink-0"
+        role="tablist"
+        aria-label="Workspace Sections"
+        className="fixed bottom-0 left-0 right-0 md:hidden bg-white/95 backdrop-blur-md border-t border-editorial-primary/15 flex items-stretch justify-around px-1 z-40 shadow-[0_-4px_12px_rgba(0,0,0,0.08)] h-16 shrink-0"
       >
-        <button
-          id="mobile-tab-dashboard"
-          onClick={() => setActiveTab("dashboard")}
-          className={`flex flex-col items-center justify-center flex-1 py-1 text-center transition-colors cursor-pointer ${
-            activeTab === "dashboard"
-              ? "text-editorial-primary font-bold"
-              : "text-editorial-text/50 font-medium"
-          }`}
-        >
-          <LayoutDashboard className="w-5 h-5 mb-0.5" />
-          <span className="text-[9px] font-sans uppercase tracking-wider font-semibold">{t("dashboard")}</span>
-        </button>
-
-        <button
-          id="mobile-tab-inventory"
-          onClick={() => setActiveTab("inventory")}
-          className={`flex flex-col items-center justify-center flex-1 py-1 text-center transition-colors cursor-pointer ${
-            activeTab === "inventory"
-              ? "text-editorial-primary font-bold"
-              : "text-editorial-text/50 font-medium"
-          }`}
-        >
-          <Trees className="w-5 h-5 mb-0.5" />
-          <span className="text-[9px] font-sans uppercase tracking-wider font-semibold">{t("inventory")}</span>
-        </button>
-
-        <button
-          id="mobile-tab-purchase"
-          onClick={() => setActiveTab("purchase")}
-          className={`flex flex-col items-center justify-center flex-1 py-1 text-center transition-colors cursor-pointer ${
-            activeTab === "purchase"
-              ? "text-editorial-primary font-bold"
-              : "text-editorial-text/50 font-medium"
-          }`}
-        >
-          <ShoppingCart className="w-5 h-5 mb-0.5" />
-          <span className="text-[9px] font-sans uppercase tracking-wider font-semibold">{t("purchase")}</span>
-        </button>
-
-        <button
-          id="mobile-tab-sales"
-          onClick={() => setActiveTab("sales")}
-          className={`flex flex-col items-center justify-center flex-1 py-1 text-center transition-colors cursor-pointer ${
-            activeTab === "sales"
-              ? "text-editorial-primary font-bold"
-              : "text-editorial-text/50 font-medium"
-          }`}
-        >
-          <ShoppingBag className="w-5 h-5 mb-0.5" />
-          <span className="text-[9px] font-sans uppercase tracking-wider font-semibold">{t("sales")}</span>
-        </button>
-
-        <button
-          id="mobile-tab-expenses"
-          onClick={() => setActiveTab("expenses")}
-          className={`flex flex-col items-center justify-center flex-1 py-1 text-center transition-colors cursor-pointer ${
-            activeTab === "expenses"
-              ? "text-editorial-primary font-bold"
-              : "text-editorial-text/50 font-medium"
-          }`}
-        >
-          <Landmark className="w-5 h-5 mb-0.5" />
-          <span className="text-[9px] font-sans uppercase tracking-wider font-semibold">{t("expenses")}</span>
-        </button>
+        {NAV_TABS.map((tab) => {
+          const isActive = activeTab === tab.id;
+          const IconComponent = tab.Icon;
+          return (
+            <motion.button
+              key={tab.id}
+              id={tab.mobileId}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => switchTab(tab.id)}
+              whileTap={{ scale: 0.92 }}
+              transition={{ duration: 0.14 }}
+              className={`relative flex flex-col items-center justify-center flex-1 min-w-0 py-1.5 px-0.5 text-center transition-colors duration-200 cursor-pointer focus-visible:outline-none ${
+                isActive
+                  ? "text-editorial-primary font-bold"
+                  : "text-editorial-text/50 font-medium"
+              }`}
+            >
+              {isActive && (
+                <>
+                  <motion.span
+                    layoutId="mobile-active-tab-indicator"
+                    transition={TAB_INDICATOR_SPRING}
+                    className="absolute top-0 left-3 right-3 h-[2.5px] rounded-full bg-editorial-primary pointer-events-none"
+                  />
+                  <motion.span
+                    layoutId="mobile-active-tab-bg"
+                    transition={TAB_INDICATOR_SPRING}
+                    className="absolute inset-x-1 inset-y-1.5 rounded-xl bg-editorial-primary/8 pointer-events-none"
+                  />
+                </>
+              )}
+              <motion.span
+                animate={{
+                  y: isActive ? -1.5 : 0,
+                  scale: isActive ? 1.08 : 1,
+                }}
+                transition={{ type: "spring", stiffness: 460, damping: 28 }}
+                className="relative z-10 mb-0.5 shrink-0"
+              >
+                <IconComponent className="w-5 h-5" />
+              </motion.span>
+              <span className="relative z-10 text-[10px] font-sans font-semibold leading-tight truncate max-w-full">
+                {t(tab.labelKey)}
+              </span>
+            </motion.button>
+          );
+        })}
       </div>
 
       {/* Confirmation Overlay Modals */}
       <AnimatePresence>
         {/* Sign Out Modal */}
         {showSignOutModal && (
-          <div key="signout-modal-overlay" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-editorial-dark/60 backdrop-blur-xs select-none">
+          <motion.div
+            key="signout-modal-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={MODAL_BACKDROP_TRANSITION}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-editorial-dark/60 backdrop-blur-xs select-none"
+          >
             <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              initial={{ opacity: 0, scale: 0.94, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={MODAL_CARD_SPRING}
               className="w-full max-w-sm bg-white border border-editorial-primary/15 rounded-3xl p-6 shadow-xl"
             >
               <div className="text-center">
@@ -1468,10 +2290,10 @@ export default function App() {
                   <LogOut className="w-6 h-6" />
                 </div>
                 <h3 className="text-lg font-serif font-bold text-editorial-dark">
-                  Sign Out of License
+                  {t("signOutModalTitle")}
                 </h3>
                 <p className="text-xs text-stone-500 font-serif italic mt-1.5">
-                  Are you sure you want to end your active operator session for <span className="font-sans font-bold text-editorial-dark not-italic">{currentUser.username}</span>?
+                  {t("signOutModalBody", { name: currentUser.username })}
                 </p>
               </div>
 
@@ -1479,44 +2301,52 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setShowSignOutModal(false)}
-                  className="flex-1 py-3 text-[10px] uppercase tracking-wider font-sans font-bold rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 transition cursor-pointer"
+                  className="flex-1 py-3 px-2 text-[11px] font-sans font-bold rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 transition cursor-pointer"
                 >
-                  Stay Signed In
+                  {t("staySignedIn")}
                 </button>
                 <button
                   type="button"
                   onClick={confirmSignOut}
                   id="modal-confirm-signout"
-                  className="flex-1 py-3 text-[10px] uppercase tracking-wider font-sans font-bold rounded-xl bg-red-600 hover:bg-red-700 text-white transition cursor-pointer shadow-xs"
+                  className="flex-1 py-3 px-2 text-[11px] font-sans font-bold rounded-xl bg-red-600 hover:bg-red-700 text-white transition cursor-pointer shadow-xs"
                 >
-                  Yes, Log Out
+                  {t("yesLogOut")}
                 </button>
               </div>
             </motion.div>
-          </div>
+          </motion.div>
         )}
 
-        {/* Reset Seeds Modal */}
+        {/* Isolated Demo Sandbox Launch / Reset Modal */}
         {showResetModal && (
-          <div key="reset-modal-overlay" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-editorial-dark/60 backdrop-blur-xs select-none">
+          <motion.div
+            key="reset-modal-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={MODAL_BACKDROP_TRANSITION}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-editorial-dark/60 backdrop-blur-xs select-none"
+          >
             <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              initial={{ opacity: 0, scale: 0.94, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={MODAL_CARD_SPRING}
               className="w-full max-w-md bg-white border border-editorial-primary/15 rounded-3xl p-6 shadow-xl"
             >
               <div className="text-center">
-                <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-655 flex items-center justify-center mx-auto mb-4">
+                <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-700 flex items-center justify-center mx-auto mb-4">
                   <AlertTriangle className="w-6 h-6" />
                 </div>
                 <h3 className="text-lg font-serif font-bold text-editorial-dark">
-                  Reset Botanical Seeds
+                  {isDemoMode ? t("resetSandboxTitle") : t("openSandboxTitle")}
                 </h3>
                 <p className="text-xs text-stone-500 font-serif italic mt-1.5 px-2">
-                  This will restore the original nursery catalog templates and erase all your custom transactions, edits, sales, and purchases.
+                  {t("sandboxModalDesc")}
                 </p>
-                <p className="text-[10px] text-red-700 font-sans font-bold uppercase tracking-wider mt-3">
-                  This action is permanent and cannot be undone!
+                <p className="text-[11px] text-emerald-700 font-sans font-bold mt-3">
+                  {t("sandboxModalLiveSafe")}
                 </p>
               </div>
 
@@ -1524,20 +2354,20 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setShowResetModal(false)}
-                  className="flex-1 py-3 text-[10px] uppercase tracking-wider font-sans font-bold rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 transition cursor-pointer"
+                  className="flex-1 py-3 px-2 text-[11px] font-sans font-bold rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 transition cursor-pointer"
                 >
-                  Cancel
+                  {t("cancel")}
                 </button>
                 <button
                   type="button"
                   onClick={confirmResetData}
-                  className="flex-1 py-3 text-[10px] uppercase tracking-wider font-sans font-bold rounded-xl bg-editorial-dark hover:bg-black text-white transition cursor-pointer shadow-xs"
+                  className="flex-1 py-3 px-2 text-[11px] font-sans font-bold rounded-xl bg-editorial-dark hover:bg-black text-white transition cursor-pointer shadow-xs"
                 >
-                  Yes, Reset Catalog
+                  {isDemoMode ? t("resetSandboxSeeds") : t("launchDemoSandbox")}
                 </button>
               </div>
             </motion.div>
-          </div>
+          </motion.div>
         )}
 
         {/* Branding & Profile Customization Modal */}
@@ -1550,9 +2380,31 @@ export default function App() {
             appLogo={appLogo}
             onResetData={handleResetData}
             isReadOnly={isReadOnly}
+            permissions={permissions}
+            onCreateOperatorProfile={handleCreateOperatorProfile}
+            onUpdateOperatorProfile={handleUpdateOperatorProfile}
+            onResetOperatorPin={handleResetOperatorPin}
+            onDeleteOperatorProfile={handleDeleteOperatorProfile}
+            onChangeOwnPin={handleChangeOwnPin}
+            onUpdateAvatar={handleUpdateAvatar}
+            inventory={inventory}
+            purchases={purchases}
+            sales={sales}
+            expenses={expenses}
+            stockAdjustments={stockAdjustments}
+            invoiceCounters={invoiceCounters}
+            categories={categories}
+            subcategories={subcategories}
+            isDemoMode={isDemoMode}
+            onExitDemoSandbox={handleExitDemoSandbox}
+            onRestoreLocalBackup={handleRestoreLocalBackup}
+            migrationReport={migrationReport}
           />
         )}
       </AnimatePresence>
-    </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </MotionConfig>
   );
 }

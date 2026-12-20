@@ -1,10 +1,10 @@
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600&family=JetBrains+Mono:wght@400;500;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Telugu:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600&family=JetBrains+Mono:wght@400;500;700&display=swap');
 @import "tailwindcss";
 
 @theme {
-  --font-serif: "Playfair Display", "Times New Roman", Georgia, serif;
-  --font-sans: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", "SF Mono", monospace;
+  --font-serif: "Playfair Display", "Noto Sans Telugu", "Times New Roman", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans Telugu", "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Noto Sans Telugu", "SF Mono", monospace;
   
   --color-editorial-bg: #FAF9F6;
   --color-editorial-text: #09090B;
@@ -14,13 +14,53 @@
   --color-editorial-dark: #18181B;
 }
 
+html[lang="te"] body {
+  line-height: 1.55;
+  word-break: break-word;
+}
+
 body {
   background-color: var(--color-editorial-bg);
   color: var(--color-editorial-text);
-  background-image: radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.08) 0px, transparent 50%),
-                    radial-gradient(at 100% 0%, rgba(16, 185, 129, 0.08) 0px, transparent 50%),
-                    radial-gradient(at 50% 100%, rgba(244, 63, 94, 0.05) 0px, transparent 50%);
+  background-image:
+    radial-gradient(at 10% 8%, rgba(16, 185, 129, 0.09) 0px, transparent 52%),
+    radial-gradient(at 90% 10%, rgba(212, 175, 55, 0.08) 0px, transparent 48%),
+    radial-gradient(at 50% 95%, rgba(6, 78, 59, 0.07) 0px, transparent 55%);
   background-attachment: fixed;
+}
+
+/* Subtle dot canvas texture for entry screens */
+.botanical-dot-grid {
+  background-image: radial-gradient(rgba(16, 185, 129, 0.14) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Cursor-responsive soft sheen for interactive cards */
+.spotlight-surface {
+  position: relative;
+  overflow: hidden;
+}
+
+.spotlight-surface::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  background: radial-gradient(
+    420px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(16, 185, 129, 0.09),
+    rgba(212, 175, 55, 0.04) 38%,
+    transparent 70%
+  );
+  z-index: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .spotlight-surface:hover::before {
+    opacity: 1;
+  }
 }
 
 /* Custom interactive glowing button class */
@@ -59,3 +99,26 @@ body {
   animation: blob 18s infinite alternate-reverse ease-in-out;
 }
 
+html {
+  overflow-x: clip;
+  scroll-behavior: smooth;
+}
+
+.tab-panel-gpu {
+  will-change: transform, opacity;
+  transform: translateZ(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-float,
+  .animate-blob-1,
+  .animate-blob-2 {
+    animation: none;
+  }
+  .spotlight-surface::before {
+    display: none;
+  }
+}

@@ -1,5 +1,10 @@
 import { InventoryItem, PurchaseRecord, SalesRecord, ExpenseRecord } from "./types";
 
+/**
+ * DEMO SANDBOX DATASET ONLY
+ * Never auto-seed these records into production LocalStorage or live Firestore collections.
+ * Only loaded when the operator explicitly launches the isolated Demo Sandbox environment.
+ */
 export const INITIAL_INVENTORY: InventoryItem[] = [
   {
     id: "inv-rose",

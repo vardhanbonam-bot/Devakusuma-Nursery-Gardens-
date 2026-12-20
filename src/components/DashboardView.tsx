@@ -1,7 +1,34 @@
 import React, { useState, useMemo } from "react";
-import { InventoryItem, PurchaseRecord, SalesRecord, ExpenseRecord } from "../types";
+import {
+  InventoryItem,
+  PurchaseRecord,
+  SalesRecord,
+  ExpenseRecord,
+  StockAdjustmentRecord,
+  InventoryOperationResult,
+} from "../types";
 import { PLANT_PEAK_SEASONS } from "../sampleData";
-import { useLanguage } from "../lib/LanguageContext";
+import {
+  translateExpenseCategory,
+  translateMonthShort,
+  translatePaymentMode,
+  translateSeason,
+  useLanguage,
+} from "../lib/LanguageContext";
+import { findMatchingInventoryIndex } from "../lib/inventoryEngine";
+import {
+  getLocalDateString,
+  parseLocalDate,
+  isSameLocalDay,
+  isWithinLocalRollingDays,
+  isSameLocalMonth,
+  isSameLocalYear,
+  isSaleActive,
+  isLinkedPurchaseExpense,
+  getOperationalExpenses,
+  calculateFinancialSummary,
+  roundCurrency,
+} from "../lib/financeEngine";
 import {
   TrendingUp,
   AlertTriangle,
@@ -19,7 +46,8 @@ import {
   X,
   CheckCircle,
   Save,
-  Banknote
+  Banknote,
+  Info
 } from "lucide-react";
 
 interface DashboardViewProps {
@@ -27,11 +55,15 @@ interface DashboardViewProps {
   purchases: PurchaseRecord[];
   sales: SalesRecord[];
   expenses?: ExpenseRecord[];
-  onDeleteSale?: (saleId: string) => void;
-  onUpdateSale?: (sale: SalesRecord) => void;
-  onDeletePurchase?: (purchaseId: string) => void;
-  onUpdatePurchase?: (purchase: PurchaseRecord) => void;
+  stockAdjustments?: StockAdjustmentRecord[];
+  onDeleteSale?: (saleId: string, reason?: string) => InventoryOperationResult;
+  onUpdateSale?: (sale: SalesRecord) => InventoryOperationResult<SalesRecord>;
+  onDeletePurchase?: (purchaseId: string) => InventoryOperationResult;
+  onUpdatePurchase?: (purchase: PurchaseRecord) => InventoryOperationResult<PurchaseRecord>;
   isReadOnly?: boolean;
+  canEditOrCancelSale?: boolean;
+  canEditPurchase?: boolean;
+  canDeletePurchase?: boolean;
 }
 
 export default function DashboardView({
@@ -39,18 +71,21 @@ export default function DashboardView({
   purchases,
   sales,
   expenses = [],
+  stockAdjustments = [],
   onDeleteSale,
   onUpdateSale,
   onDeletePurchase,
   onUpdatePurchase,
-  isReadOnly = false
+  isReadOnly = false,
+  canEditOrCancelSale = !isReadOnly,
+  canEditPurchase = !isReadOnly,
+  canDeletePurchase = !isReadOnly,
 }: DashboardViewProps) {
   const { t, language } = useLanguage();
 
-  // Fix Today's Revenue Glitch: default target date to the actual current system date dynamically!
-  const [targetDateStr, setTargetDateStr] = useState(() => {
-    return new Date().toISOString().split("T")[0];
-  });
+  // Local calendar date default (prevents UTC day-shift)
+  const [targetDateStr, setTargetDateStr] = useState(() => getLocalDateString());
+  const [showCostCoverageDetails, setShowCostCoverageDetails] = useState(false);
 
   // Recent Transactions filtering and search states
   const [txFilter, setTxFilter] = useState<"all" | "sale" | "purchase" | "expense">("all");
@@ -65,141 +100,81 @@ export default function DashboardView({
 
   // Editing state
   const [editingTx, setEditingTx] = useState<{
-    id: string;
+    id: string; // Real Firestore document ID (saleId or purchaseId)
     type: "sale" | "purchase" | "expense";
     date: string;
     personName: string; // customerName or supplierName
     quantity: number;
     price: number;
     plantName: string;
+    variety?: string;
     plantSize: string;
+    isMultiItem?: boolean;
   } | null>(null);
+  const [txActionError, setTxActionError] = useState<string | null>(null);
 
   // Deleting state
   const [deletingTx, setDeletingTx] = useState<{
-    id: string;
+    id: string; // Real Firestore document ID (saleId or purchaseId)
     type: "sale" | "purchase" | "expense";
     description: string;
   } | null>(null);
 
-  const parseLocalDate = (dateStr: string) => {
-    if (!dateStr) return new Date();
-    const parts = dateStr.split("-").map(Number);
-    if (parts.length === 3) {
-      return new Date(parts[0], parts[1] - 1, parts[2]);
-    }
-    return new Date(dateStr);
-  };
+  // Operational expenses strictly exclude auto-linked purchase records (exp-pur-*)
+  const operationalExpenses = useMemo(
+    () => getOperationalExpenses(expenses, purchases),
+    [expenses, purchases]
+  );
+  const activeSales = useMemo(() => sales.filter(isSaleActive), [sales]);
 
-  // Helper date parsing
-  const getDashboardMetrics = () => {
-    const today = parseLocalDate(targetDateStr);
-    const todayStr = targetDateStr;
-
-    // Last 7 days boundary
-    const sevenDaysAgo = parseLocalDate(targetDateStr);
-    sevenDaysAgo.setDate(today.getDate() - 7);
-
-    // Current month/year
-    const currMonth = today.getMonth();
-    const currYear = today.getFullYear();
-
-    let revenueToday = 0;
-    let revenueWeek = 0;
-    let revenueMonth = 0;
-    let revenueYear = 0;
-
-    sales.forEach((s) => {
-      if (!s.saleDate) return;
-      const saleDateObj = parseLocalDate(s.saleDate);
-      const val = s.totalSaleValue;
-
-      // Today
-      if (s.saleDate === todayStr) {
-        revenueToday += val;
-      }
-
-      // Week
-      const compareDate = new Date(saleDateObj.getFullYear(), saleDateObj.getMonth(), saleDateObj.getDate());
-      const startDate = new Date(sevenDaysAgo.getFullYear(), sevenDaysAgo.getMonth(), sevenDaysAgo.getDate());
-      const endDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-
-      if (compareDate >= startDate && compareDate <= endDate) {
-        revenueWeek += val;
-      }
-
-      // Month
-      if (saleDateObj.getMonth() === currMonth && saleDateObj.getFullYear() === currYear) {
-        revenueMonth += val;
-      }
-
-      // Year
-      if (saleDateObj.getFullYear() === currYear) {
-        revenueYear += val;
-      }
-    });
-
-    let expensesToday = 0;
-    let expensesWeek = 0;
-    let expensesMonth = 0;
-    let expensesYear = 0;
-
-    expenses.forEach((e) => {
-      if (!e.date) return;
-      const expDateObj = parseLocalDate(e.date);
-      const val = Number(e.amount || 0);
-
-      // Today
-      if (e.date === todayStr) {
-        expensesToday += val;
-      }
-
-      // Week
-      const compareDate = new Date(expDateObj.getFullYear(), expDateObj.getMonth(), expDateObj.getDate());
-      const startDate = new Date(sevenDaysAgo.getFullYear(), sevenDaysAgo.getMonth(), sevenDaysAgo.getDate());
-      const endDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-
-      if (compareDate >= startDate && compareDate <= endDate) {
-        expensesWeek += val;
-      }
-
-      // Month
-      if (expDateObj.getMonth() === currMonth && expDateObj.getFullYear() === currYear) {
-        expensesMonth += val;
-      }
-
-      // Year
-      if (expDateObj.getFullYear() === currYear) {
-        expensesYear += val;
-      }
-    });
-
-    return { 
-      revenueToday, 
-      revenueWeek, 
-      revenueMonth, 
-      revenueYear,
-      expensesToday,
-      expensesWeek,
-      expensesMonth,
-      expensesYear
-    };
-  };
-
-  const { 
-    revenueToday, 
-    revenueWeek, 
-    revenueMonth, 
+  // Accurate Period Financial Summaries (Today, 7-Day Rolling, Month, Year) via financeEngine
+  const {
+    summaryToday,
+    summaryWeek,
+    summaryMonth,
+    summaryYear,
+    revenueToday,
+    revenueWeek,
+    revenueMonth,
     revenueYear,
     expensesToday,
-    expensesWeek,
     expensesMonth,
-    expensesYear
-  } = getDashboardMetrics();
+    expensesYear,
+  } = useMemo(() => {
+    const buildForMatcher = (matcher: (dateStr: string) => boolean) =>
+      calculateFinancialSummary({
+        inventory,
+        purchases: purchases.filter((p) => p.purchaseDate && matcher(p.purchaseDate)),
+        sales: sales.filter((s) => s.saleDate && matcher(s.saleDate)),
+        expenses: expenses.filter((e) => e.date && matcher(e.date)),
+        stockAdjustments,
+        allPurchasesForCostBasis: purchases,
+        allSalesForSupplyBasis: sales,
+      });
 
-  // 1. Calculate Best Sellers by Qty & Revenue
+    const todaySum = buildForMatcher((d) => isSameLocalDay(d, targetDateStr));
+    const weekSum = buildForMatcher((d) => isWithinLocalRollingDays(d, targetDateStr, 7));
+    const monthSum = buildForMatcher((d) => isSameLocalMonth(d, targetDateStr));
+    const yearSum = buildForMatcher((d) => isSameLocalYear(d, targetDateStr));
+
+    return {
+      summaryToday: todaySum,
+      summaryWeek: weekSum,
+      summaryMonth: monthSum,
+      summaryYear: yearSum,
+      revenueToday: todaySum.netSales,
+      revenueWeek: weekSum.netSales,
+      revenueMonth: monthSum.netSales,
+      revenueYear: yearSum.netSales,
+      expensesToday: todaySum.operationalExpensesTotal,
+      expensesMonth: monthSum.operationalExpensesTotal,
+      expensesYear: yearSum.operationalExpensesTotal,
+    };
+  }, [inventory, purchases, sales, expenses, stockAdjustments, targetDateStr]);
+
+  // 1. Calculate Best Sellers by Qty & Revenue (Active Sales only)
   const plantSummaries: { [key: string]: { qty: number; rev: number } } = {};
-  sales.forEach((s) => {
+  activeSales.forEach((s) => {
     if (s.items && s.items.length > 0) {
       s.items.forEach((item) => {
         const key = `${item.plantName} (${item.size})`;
@@ -235,11 +210,11 @@ export default function DashboardView({
     .sort((a, b) => b.qty - a.qty)
     .slice(0, 5);
 
-  // 2. Identify Fast-Movers & Slow-Movers
+  // 2. Identify Fast-Movers & Slow-Movers (Active Sales only)
   const fastMovers = bestSellersByQty.slice(0, 3);
 
   const plantSalesQty: { [key: string]: number } = {};
-  sales.forEach((s) => {
+  activeSales.forEach((s) => {
     if (s.items && s.items.length > 0) {
       s.items.forEach((item) => {
         plantSalesQty[item.plantName] = (plantSalesQty[item.plantName] || 0) + item.quantity;
@@ -262,41 +237,44 @@ export default function DashboardView({
     .sort((a, b) => a.sold - b.sold) // lowest sales first
     .slice(0, 4);
 
-  // 3. Monthly Financial Trends grouped dynamically by selected target year
+  // 3. Monthly Financial Trends grouped dynamically by selected target year (no double-counting!)
   const targetYear = parseLocalDate(targetDateStr).getFullYear();
-  const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const monthNames = useMemo(
+    () => Array.from({ length: 12 }, (_, idx) => translateMonthShort(idx, language)),
+    [language]
+  );
   
-  const monthlyTotals = Array(12).fill(0);      // Sales Revenue
+  const monthlyTotals = Array(12).fill(0);      // Active Sales Net Revenue
   const monthlyPurchases = Array(12).fill(0);   // Stock Procurement Cost
-  const monthlyExpenses = Array(12).fill(0);    // Standalone Operational Costs
+  const monthlyExpenses = Array(12).fill(0);    // Standalone Operational Costs ONLY
 
-  sales.forEach((s) => {
+  activeSales.forEach((s) => {
     if (!s.saleDate) return;
     const date = parseLocalDate(s.saleDate);
-    if (date.getFullYear() === targetYear) {
-      monthlyTotals[date.getMonth()] += s.totalSaleValue;
+    if (!Number.isNaN(date.getTime()) && date.getFullYear() === targetYear) {
+      monthlyTotals[date.getMonth()] += Number(s.totalSaleValue || 0);
     }
   });
 
   purchases.forEach((p) => {
     if (!p.purchaseDate) return;
     const date = parseLocalDate(p.purchaseDate);
-    if (date.getFullYear() === targetYear) {
-      monthlyPurchases[date.getMonth()] += p.totalPurchaseCost;
+    if (!Number.isNaN(date.getTime()) && date.getFullYear() === targetYear) {
+      monthlyPurchases[date.getMonth()] += Number(p.totalPurchaseCost || 0);
     }
   });
 
-  expenses.forEach((e) => {
+  operationalExpenses.forEach((e) => {
     if (!e.date) return;
     const date = parseLocalDate(e.date);
-    if (date.getFullYear() === targetYear) {
+    if (!Number.isNaN(date.getTime()) && date.getFullYear() === targetYear) {
       monthlyExpenses[date.getMonth()] += Number(e.amount || 0);
     }
   });
 
   const maxMonthValue = Math.max(...monthlyTotals, ...monthlyPurchases, ...monthlyExpenses, 1000);
 
-  // 4. Seasonal Performance Analysis
+  // 4. Seasonal Performance Analysis (Active Sales only)
   const seasonStats: { [key: string]: number } = {
     "Summer": 0,
     "Monsoon": 0,
@@ -304,7 +282,7 @@ export default function DashboardView({
     "Spring": 0,
   };
 
-  sales.forEach((s) => {
+  activeSales.forEach((s) => {
     if (s.items && s.items.length > 0) {
       s.items.forEach((item) => {
         const peakSeason = PLANT_PEAK_SEASONS[item.plantName];
@@ -329,17 +307,18 @@ export default function DashboardView({
 
   const lowStockItems = inventory.filter((i) => i.quantityAvailable <= 100);
 
-  // Today's expenses sorted in descending order of amount, capped at top 10
+  // Today's operational expenses sorted in descending order of amount, capped at top 10
   const todaysTopExpenses = useMemo(() => {
-    return expenses
-      .filter((e) => e.date === targetDateStr)
+    return operationalExpenses
+      .filter((e) => isSameLocalDay(e.date, targetDateStr))
       .sort((a, b) => b.amount - a.amount)
       .slice(0, 10);
-  }, [expenses, targetDateStr]);
+  }, [operationalExpenses, targetDateStr]);
 
-  // Assemble unified recent transactions listing
+  // Assemble unified recent transactions listing (complete history across sales, purchases, and expenses)
   const allTransactions = [
     ...sales.flatMap((s) => {
+      const isCancelled = s.status === "cancelled";
       if (s.items && s.items.length > 0) {
         return s.items.map((item, idx) => ({
           id: `${s.id}-${idx}`,
@@ -347,6 +326,7 @@ export default function DashboardView({
           type: "sale" as const,
           date: s.saleDate,
           plantName: item.plantName,
+          variety: item.variety,
           plantSize: item.size,
           personName: s.customerName,
           quantity: item.quantity,
@@ -354,6 +334,9 @@ export default function DashboardView({
           total: item.quantity * item.sellingPrice,
           invoiceOrCode: s.invoiceNumber,
           isMultiItem: true,
+          isCancelled,
+          offlinePendingSync: Boolean(s.offlinePendingSync),
+          isLinkedPurchase: false,
         }));
       } else {
         return [{
@@ -362,6 +345,7 @@ export default function DashboardView({
           type: "sale" as const,
           date: s.saleDate,
           plantName: s.plantName || "Unknown",
+          variety: s.variety,
           plantSize: s.plantSize || "General",
           personName: s.customerName,
           quantity: s.quantitySold || 0,
@@ -369,6 +353,9 @@ export default function DashboardView({
           total: s.totalSaleValue,
           invoiceOrCode: s.invoiceNumber,
           isMultiItem: false,
+          isCancelled,
+          offlinePendingSync: Boolean(s.offlinePendingSync),
+          isLinkedPurchase: false,
         }];
       }
     }),
@@ -378,6 +365,7 @@ export default function DashboardView({
       type: "purchase" as const,
       date: p.purchaseDate,
       plantName: p.plantName,
+      variety: p.variety,
       plantSize: p.plantSize,
       personName: p.supplierName,
       quantity: p.quantityPurchased,
@@ -385,25 +373,32 @@ export default function DashboardView({
       total: p.totalPurchaseCost,
       invoiceOrCode: "SUP-PURCHASE",
       isMultiItem: false,
+      isCancelled: false,
+      offlinePendingSync: false,
+      isLinkedPurchase: false,
     })),
-    ...expenses
-      .filter((e) => e.date === targetDateStr)
-      .sort((a, b) => b.amount - a.amount)
-      .slice(0, 10)
-      .map((e) => ({
-        id: e.id,
-        type: "expense" as const,
-        date: e.date,
-        plantName: `EXPENSE: ${e.category} (${e.subcategory})`,
-        plantSize: e.paymentMode,
-        personName: e.paidTo || "General",
-        quantity: 1,
-        price: e.amount,
-        total: e.amount,
-        invoiceOrCode: e.description || "No description",
-      })),
+    ...expenses.map((e) => ({
+      id: e.id,
+      saleId: e.id,
+      type: "expense" as const,
+      date: e.date,
+      plantName: `EXPENSE: ${e.category} (${e.subcategory})`,
+      plantSize: e.paymentMode,
+      personName: e.paidTo || "General",
+      quantity: 1,
+      price: e.amount,
+      total: e.amount,
+      invoiceOrCode: e.description || "No description",
+      isMultiItem: false,
+      isCancelled: false,
+      offlinePendingSync: false,
+      isLinkedPurchase: isLinkedPurchaseExpense(e, purchases),
+    })),
   ].sort((a, b) => {
-    return new Date(b.date).getTime() - new Date(a.date).getTime();
+    const tA = parseLocalDate(a.date).getTime();
+    const tB = parseLocalDate(b.date).getTime();
+    if (!Number.isNaN(tA) && !Number.isNaN(tB) && tA !== tB) return tB - tA;
+    return (b.date || "").localeCompare(a.date || "");
   });
 
   // Filter transactions based on type filter and text search query
@@ -419,59 +414,106 @@ export default function DashboardView({
   // Safe checks for item editing limit boundaries
   const getEditingSaleStockLimit = () => {
     if (!editingTx || editingTx.type !== "sale") return 9999;
-    const invItem = inventory.find(
-      (item) =>
-        item.plantName.toLowerCase() === editingTx.plantName.toLowerCase() &&
-        item.plantSize === editingTx.plantSize
-    );
-    const available = invItem ? invItem.quantityAvailable : 0;
+    const idx = findMatchingInventoryIndex(inventory, {
+      plantName: editingTx.plantName,
+      variety: editingTx.variety,
+      plantSize: editingTx.plantSize,
+    });
+    const available = idx !== -1 ? inventory[idx].quantityAvailable : 0;
     const originalSale = sales.find((s) => s.id === editingTx.id);
-    const originalQty = originalSale ? originalSale.quantitySold : 0;
+    const originalQty = originalSale ? (originalSale.quantitySold || 0) : 0;
     return available + originalQty;
   };
 
   const handleEditSaveSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingTx) return;
+    setTxActionError(null);
 
     if (editingTx.type === "sale") {
-      const limit = getEditingSaleStockLimit();
-      if (editingTx.quantity > limit) {
-        alert(`⛔ Insufficient stock! The maximum allowed sale quantity for this transaction is ${limit} units based on current live inventory.`);
+      const originalSale = sales.find((s) => s.id === editingTx.id);
+      if (!originalSale) {
+        setTxActionError(t("errOrigSaleNotFound"));
         return;
       }
-      onUpdateSale?.({
-        id: editingTx.id,
-        invoiceNumber: sales.find((s) => s.id === editingTx.id)?.invoiceNumber || "",
-        saleDate: editingTx.date,
-        customerName: editingTx.personName,
-        plantName: editingTx.plantName,
-        plantSize: editingTx.plantSize,
-        quantitySold: editingTx.quantity,
-        sellingPrice: editingTx.price,
-        totalSaleValue: editingTx.quantity * editingTx.price
-      });
+
+      if (editingTx.isMultiItem && originalSale.items && originalSale.items.length > 0) {
+        const res = onUpdateSale?.({
+          ...originalSale,
+          saleDate: editingTx.date,
+          customerName: editingTx.personName,
+        });
+        if (res && !res.ok) {
+          setTxActionError(res.error || t("errCouldNotUpdateInvoice"));
+          return;
+        }
+      } else {
+        const limit = getEditingSaleStockLimit();
+        if (editingTx.quantity > limit) {
+          setTxActionError(t("errInsufficientStockMax", { limit }));
+          return;
+        }
+        const newSubtotal = roundCurrency(editingTx.quantity * editingTx.price);
+        const existingDiscount = originalSale.discountAmount ?? 0;
+        const res = onUpdateSale?.({
+          ...originalSale,
+          id: editingTx.id,
+          invoiceNumber: originalSale.invoiceNumber || "",
+          saleDate: editingTx.date,
+          customerName: editingTx.personName,
+          plantName: editingTx.plantName,
+          variety: editingTx.variety ?? originalSale.variety,
+          plantSize: editingTx.plantSize,
+          quantitySold: editingTx.quantity,
+          sellingPrice: editingTx.price,
+          totalSaleValue: roundCurrency(Math.max(0, newSubtotal - existingDiscount)),
+        });
+        if (res && !res.ok) {
+          setTxActionError(res.error || t("errCouldNotUpdateSale"));
+          return;
+        }
+      }
     } else {
-      onUpdatePurchase?.({
+      const originalPurchase = purchases.find((p) => p.id === editingTx.id);
+      if (!originalPurchase) {
+        setTxActionError(t("errOrigPurchaseNotFound"));
+        return;
+      }
+      const res = onUpdatePurchase?.({
+        ...originalPurchase,
         id: editingTx.id,
         purchaseDate: editingTx.date,
         supplierName: editingTx.personName,
         plantName: editingTx.plantName,
+        variety: editingTx.variety ?? originalPurchase.variety,
         plantSize: editingTx.plantSize,
         quantityPurchased: editingTx.quantity,
         costPerUnit: editingTx.price,
-        totalPurchaseCost: editingTx.quantity * editingTx.price
+        totalPurchaseCost: roundCurrency(editingTx.quantity * editingTx.price),
       });
+      if (res && !res.ok) {
+        setTxActionError(res.error || t("errCouldNotUpdatePurchase"));
+        return;
+      }
     }
     setEditingTx(null);
   };
 
   const handleConfirmDelete = () => {
     if (!deletingTx) return;
+    setTxActionError(null);
     if (deletingTx.type === "sale") {
-      onDeleteSale?.(deletingTx.id);
+      const res = onDeleteSale?.(deletingTx.id);
+      if (res && !res.ok) {
+        setTxActionError(res.error || t("errCouldNotDeleteSale"));
+        return;
+      }
     } else {
-      onDeletePurchase?.(deletingTx.id);
+      const res = onDeletePurchase?.(deletingTx.id);
+      if (res && !res.ok) {
+        setTxActionError(res.error || t("errUnsafePurchaseDelete"));
+        return;
+      }
     }
     setDeletingTx(null);
   };
@@ -481,29 +523,27 @@ export default function DashboardView({
       {/* Editorial Title / Header Block */}
       <div className="border border-editorial-primary/10 bg-white p-6 md:p-8 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div className="space-y-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[10px] font-sans uppercase tracking-[0.2em] font-semibold text-editorial-primary">
-              {language === "en" ? "Management Portal" : "నిర్వహణ పోర్టల్"}
+              {t("managementPortal")}
             </span>
             <span className="w-1.5 h-1.5 rounded-full bg-editorial-accent"></span>
             <span className="text-[10px] font-mono uppercase tracking-wider text-editorial-primary/70">
-              {language === "en" ? "Live Stock Ledger" : "లైవ్ స్టాక్ లెడ్జర్"}
+              {t("liveStockLedger")}
             </span>
           </div>
-          <h2 className="text-3xl font-serif font-semibold text-editorial-dark tracking-tight">
+          <h2 className="text-2xl sm:text-3xl font-serif font-semibold text-editorial-dark tracking-tight">
             {t("dashboardOverview")}
           </h2>
           <p className="text-sm text-editorial-primary/80 max-w-2xl font-serif italic">
-            {language === "en" 
-              ? "This analytical dashboard aggregates nursery purchase ledgers, retail sale receipts, and crop metrics to monitor cashflow." 
-              : "ఈ విశ్లేషణాత్మక డాష్‌బోర్డ్ నగదు ప్రవాహాన్ని పర్యవేక్షించడానికి నర్సరీ కొనుగోలు లెడ్జర్‌లు, రిటైల్ విక్రయాల రశీదులు మరియు పంట కొలమానాలను సమూహపరుస్తుంది."}
+            {t("dashboardSubtitle")}
           </p>
         </div>
 
         {/* Target simulation day selector in Editorial Style */}
         <div className="flex flex-col gap-1.5 bg-editorial-bg p-4 rounded-xl border border-editorial-primary/10 select-none">
           <label className="text-[9px] font-sans uppercase tracking-[0.15em] font-bold text-editorial-primary">
-            {language === "en" ? "Target Analytics Date (Today)" : "విశ్లేషణల లక్ష్య తేదీ (ఈరోజు)"}
+            {t("targetAnalyticsDate")}
           </label>
           <input
             type="date"
@@ -516,60 +556,246 @@ export default function DashboardView({
 
       {/* Revenue Grid KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
-        <div className="bg-white border border-editorial-primary/10 p-6 rounded-2xl shadow-xs transition hover:border-editorial-primary/25">
+        <div className="bg-white border border-editorial-primary/10 p-5 sm:p-6 rounded-2xl shadow-xs transition hover:border-editorial-primary/25">
           <div className="text-[10px] font-sans uppercase tracking-widest text-editorial-primary/60 font-bold mb-2">{t("todaySales")}</div>
-          <div className="text-3xl font-serif font-medium text-editorial-dark">₹{revenueToday.toLocaleString("en-IN")}</div>
+          <div className="text-2xl sm:text-3xl font-serif font-medium text-editorial-dark">₹{revenueToday.toLocaleString("en-IN")}</div>
           <div className="text-[9px] text-editorial-primary/80 font-semibold mt-2.5 flex items-center gap-1 font-sans">
-            <TrendingUp className="w-3 h-3 text-editorial-accent" />
-            <span>{language === "en" ? "Updated instantly" : "తక్షణమే నవీకరించబడింది"}</span>
+            <TrendingUp className="w-3 h-3 text-editorial-accent shrink-0" />
+            <span>{t("activeInvoicesCount", { count: summaryToday.activeSalesCount })}</span>
           </div>
         </div>
 
-        <div className="bg-white border border-editorial-primary/10 p-6 rounded-2xl shadow-xs transition hover:border-editorial-primary/25">
+        <div className="bg-white border border-editorial-primary/10 p-5 sm:p-6 rounded-2xl shadow-xs transition hover:border-editorial-primary/25">
           <div className="text-[10px] font-sans uppercase tracking-widest text-editorial-primary/60 font-bold mb-2">{t("sevenDayRevenue")}</div>
-          <div className="text-3xl font-serif font-medium text-editorial-dark">₹{revenueWeek.toLocaleString("en-IN")}</div>
-          <div className="text-[9px] text-editorial-primary/60 font-mono mt-2.5">{language === "en" ? "Last 7 days from target" : "లక్ష్య తేదీ నుండి గత 7 రోజులు"}</div>
-        </div>
-
-        <div className="bg-white border border-editorial-primary/10 p-6 rounded-2xl shadow-xs transition hover:border-editorial-primary/25">
-          <div className="text-[10px] font-sans uppercase tracking-widest text-editorial-primary/60 font-bold mb-2">{t("monthlyEarnings")}</div>
-          <div className="text-3xl font-serif font-medium text-editorial-dark">₹{revenueMonth.toLocaleString("en-IN")}</div>
-          <div className="text-[9px] text-editorial-primary font-medium mt-2.5">
-            <span className="bg-editorial-accent/20 text-editorial-dark px-2 py-0.5 rounded-full font-sans text-[9px] uppercase tracking-wider font-semibold">{language === "en" ? "Active Cycle" : "సక్రియ చక్రం"}</span>
+          <div className="text-2xl sm:text-3xl font-serif font-medium text-editorial-dark">₹{revenueWeek.toLocaleString("en-IN")}</div>
+          <div className="text-[9px] text-editorial-primary/60 font-mono mt-2.5">
+            {summaryWeek.totalDiscounts > 0
+              ? t("netAfterDiscount", { discount: summaryWeek.totalDiscounts.toLocaleString("en-IN") })
+              : t("last7DaysFromTarget")}
           </div>
         </div>
 
-        <div className="bg-editorial-primary text-[#F5F5F0] p-6 rounded-2xl shadow-xs flex flex-col justify-between hover:bg-opacity-95 transition">
+        <div className="bg-white border border-editorial-primary/10 p-5 sm:p-6 rounded-2xl shadow-xs transition hover:border-editorial-primary/25">
+          <div className="text-[10px] font-sans uppercase tracking-widest text-editorial-primary/60 font-bold mb-2">{t("monthlyEarnings")}</div>
+          <div className="text-2xl sm:text-3xl font-serif font-medium text-editorial-dark">₹{revenueMonth.toLocaleString("en-IN")}</div>
+          <div className="text-[9px] text-editorial-primary font-medium mt-2.5">
+            <span className="bg-editorial-accent/20 text-editorial-dark px-2 py-0.5 rounded-full font-sans text-[9px] uppercase tracking-wider font-semibold">
+              {t("activeCycle")}
+            </span>
+          </div>
+        </div>
+
+        <div className="bg-editorial-primary text-[#F5F5F0] p-5 sm:p-6 rounded-2xl shadow-xs flex flex-col justify-between hover:bg-opacity-95 transition">
           <div>
             <div className="text-[10px] font-sans uppercase tracking-widest text-editorial-accent-light/80 font-bold mb-2">{t("annualRevenue")} ({targetYear})</div>
-            <div className="text-3xl font-serif font-medium">₹{revenueYear.toLocaleString("en-IN")}</div>
+            <div className="text-2xl sm:text-3xl font-serif font-medium">₹{revenueYear.toLocaleString("en-IN")}</div>
           </div>
-          <span className="text-[9px] text-editorial-accent-light/70 font-mono mt-4 uppercase tracking-[0.1em]">{language === "en" ? "Ledger Totals" : "లెడ్జర్ మొత్తాలు"}</span>
+          <span className="text-[9px] text-editorial-accent-light/70 font-mono mt-4 uppercase tracking-[0.1em]">
+            {summaryYear.cancelledSalesCount > 0
+              ? t("cancelledExcludedCount", { count: summaryYear.cancelledSalesCount })
+              : t("netActiveSales")}
+          </span>
         </div>
       </div>
 
-      {/* Standalone Expenses Ledger Summary */}
+      {/* Annual Cashflow & Cost-Gated Profitability Summary */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Cashflow & Balances Box */}
+        <div className="bg-white border border-editorial-primary/10 p-6 rounded-2xl shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-3">
+            <div>
+              <h3 className="text-xs uppercase tracking-wider font-bold text-editorial-dark font-sans">
+                {t("cashflowReceivablesPayables", { year: targetYear })}
+              </h3>
+              <p className="text-[11px] text-stone-500 font-serif italic">
+                {t("cashflowSubtitle")}
+              </p>
+            </div>
+            <span className={`text-xs font-mono font-bold px-2.5 py-1 rounded-lg border shrink-0 ${
+              summaryYear.netCashFlow >= 0
+                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                : "bg-rose-50 text-rose-800 border-rose-200"
+            }`}>
+              {t("netCashLabel")} {summaryYear.netCashFlow >= 0 ? "+" : ""}₹{summaryYear.netCashFlow.toLocaleString("en-IN")}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="bg-stone-50/70 p-3 rounded-xl border border-stone-200/50 space-y-1">
+              <span className="text-[9px] uppercase tracking-wider font-bold text-stone-500 block">
+                {t("cashReceivedYear", { year: targetYear })}
+              </span>
+              <span className="font-mono font-bold text-emerald-800 text-sm block">
+                ₹{summaryYear.totalCashReceived.toLocaleString("en-IN")}
+              </span>
+              <span className="text-[9px] font-mono text-stone-500 block">
+                {t("verifiedLegacyCash", {
+                  verified: summaryYear.verifiedCashReceived.toLocaleString("en-IN"),
+                  legacy: summaryYear.assumedLegacyCashReceived.toLocaleString("en-IN"),
+                })}
+              </span>
+              {summaryYear.customerReceivables > 0 && (
+                <span className="text-[9px] font-mono font-semibold text-amber-800 block">
+                  {t("receivablesDue", { amount: summaryYear.customerReceivables.toLocaleString("en-IN") })}
+                </span>
+              )}
+            </div>
+
+            <div className="bg-stone-50/70 p-3 rounded-xl border border-stone-200/50 space-y-1">
+              <span className="text-[9px] uppercase tracking-wider font-bold text-stone-500 block">
+                {t("outflowBreakdownYear", { year: targetYear })}
+              </span>
+              <span className="font-mono font-bold text-rose-800 text-sm block">
+                ₹{summaryYear.totalCashOutflow.toLocaleString("en-IN")}
+              </span>
+              <span className="text-[9px] font-mono text-stone-500 block">
+                {t("purchasesPaidOpsExp", {
+                  pur: summaryYear.procurementCashPaid.toLocaleString("en-IN"),
+                  ops: summaryYear.operationalExpensesTotal.toLocaleString("en-IN"),
+                })}
+              </span>
+              {summaryYear.supplierPayables > 0 && (
+                <span className="text-[9px] font-mono font-semibold text-amber-800 block">
+                  {t("supplierPayablesLabel", { amount: summaryYear.supplierPayables.toLocaleString("en-IN") })}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Cost-Gated Profitability Box */}
+        <div className="bg-white border border-editorial-primary/10 p-6 rounded-2xl shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between border-b border-stone-100 pb-3 gap-2">
+            <div>
+              <h3 className="text-xs uppercase tracking-wider font-bold text-editorial-dark font-sans">
+                {t("profitabilityHeading", { year: targetYear, method: summaryYear.cogs.method })}
+              </h3>
+              <p className="text-[11px] text-stone-500 font-serif italic">
+                {t("profitabilitySubtitle")}
+              </p>
+            </div>
+            <span className={`text-[10px] font-sans uppercase tracking-wider font-bold px-2.5 py-1 rounded-full border shrink-0 ${
+              summaryYear.cogs.coverageStatus === "complete"
+                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                : summaryYear.cogs.coverageStatus === "partial"
+                ? "bg-amber-50 text-amber-800 border-amber-200"
+                : "bg-rose-50 text-rose-800 border-rose-200"
+            }`}>
+              {summaryYear.cogs.coverageStatus === "complete"
+                ? t("coverageComplete", { pct: summaryYear.cogs.coveragePercent })
+                : summaryYear.cogs.coverageStatus === "partial"
+                ? t("coveragePartial", { pct: summaryYear.cogs.coveragePercent })
+                : t("coverageUnavailable")}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="bg-stone-50/70 p-3 rounded-xl border border-stone-200/50">
+              <span className="text-[9px] uppercase tracking-wider font-bold text-stone-500 block">{t("knownCogs")}</span>
+              <span className="font-mono font-bold text-stone-800 text-sm block mt-1">
+                {summaryYear.cogs.coverageStatus === "unavailable"
+                  ? t("coverageUnavailable")
+                  : `₹${summaryYear.cogs.knownCogs.toLocaleString("en-IN")}`}
+              </span>
+              <span className="text-[9px] font-mono text-stone-400 block mt-0.5">
+                {t("coveredUnitsRatio", { covered: summaryYear.cogs.coveredSoldUnits, total: summaryYear.cogs.totalSoldUnits })}
+              </span>
+            </div>
+
+            <div className="bg-stone-50/70 p-3 rounded-xl border border-stone-200/50">
+              <span className="text-[9px] uppercase tracking-wider font-bold text-stone-500 block">
+                {t("grossProfit")} {summaryYear.cogs.coverageStatus === "partial" ? t("partialTag") : ""}
+              </span>
+              <span className={`font-mono font-bold text-sm block mt-1 ${
+                summaryYear.grossProfit === null
+                  ? "text-stone-400 italic"
+                  : summaryYear.grossProfit >= 0
+                  ? "text-emerald-800"
+                  : "text-rose-700"
+              }`}>
+                {summaryYear.grossProfit === null
+                  ? t("coverageUnavailable")
+                  : `₹${summaryYear.grossProfit.toLocaleString("en-IN")}`}
+              </span>
+            </div>
+
+            <div className="bg-stone-50/70 p-3 rounded-xl border border-stone-200/50">
+              <span className="text-[9px] uppercase tracking-wider font-bold text-stone-500 block">
+                {t("netProfit")} {summaryYear.cogs.coverageStatus === "partial" ? t("partialTag") : ""}
+              </span>
+              <span className={`font-mono font-bold text-sm block mt-1 ${
+                summaryYear.netProfit === null
+                  ? "text-stone-400 italic"
+                  : summaryYear.netProfit >= 0
+                  ? "text-emerald-800"
+                  : "text-rose-700"
+              }`}>
+                {summaryYear.netProfit === null
+                  ? t("coverageUnavailable")
+                  : `₹${summaryYear.netProfit.toLocaleString("en-IN")}`}
+              </span>
+            </div>
+          </div>
+
+          {summaryYear.cogs.missingCostItems.length > 0 && (
+            <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 text-[11px] space-y-2">
+              <div className="flex items-center justify-between gap-2 text-amber-900 font-semibold">
+                <span className="flex items-center gap-1.5">
+                  <Info className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                  <span>
+                    {t("uncoveredUnitsNotice", {
+                      units: summaryYear.cogs.uncoveredSoldUnits,
+                      plants: summaryYear.cogs.missingCostItems.length,
+                    })}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowCostCoverageDetails((prev) => !prev)}
+                  className="text-[10px] uppercase tracking-wider font-bold text-amber-800 hover:underline shrink-0 cursor-pointer"
+                >
+                  {showCostCoverageDetails ? t("hideDetails") : t("inspectGaps")}
+                </button>
+              </div>
+              {showCostCoverageDetails && (
+                <div className="max-h-32 overflow-y-auto space-y-1 border-t border-amber-200/60 pt-2 font-mono text-[10px] text-amber-900">
+                  {summaryYear.cogs.missingCostItems.map((item) => (
+                    <div key={item.key} className="flex flex-col sm:flex-row sm:justify-between gap-1 bg-white/70 px-2 py-1 rounded">
+                      <span className="font-bold">{item.plantLabel}</span>
+                      <span>
+                        {t("uncoveredSummaryLine", { uncovered: item.uncoveredQty, sold: item.soldQty, reason: item.reason })}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Standalone Operational Expenses Ledger Summary */}
       <div className="bg-[#FFF5F5] border border-rose-200/40 p-5 rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-5 shadow-xs">
         <div className="space-y-1">
           <div className="flex items-center gap-1.5 text-rose-800 text-[10px] font-sans uppercase tracking-[0.1em] font-extrabold">
-            <Banknote className="w-4 h-4 text-rose-700" />
-            Standalone Business Expenses Ledger
+            <Banknote className="w-4 h-4 text-rose-700 shrink-0" />
+            <span>{t("standaloneOpsExpensesTitle")}</span>
           </div>
           <p className="text-xs text-stone-600 font-serif italic">
-            This module operates as a separate pocket purely for tracking costs. It does not affect your core retail revenue numbers.
+            {t("standaloneOpsExpensesSubtitle")}
           </p>
         </div>
         <div className="flex items-center gap-4 flex-wrap w-full md:w-auto">
           <div className="bg-white border border-rose-200/20 px-4 py-2.5 rounded-xl min-w-[120px] text-center shadow-[0_1px_2px_rgba(0,0,0,0.025)]">
-            <span className="text-[9px] font-sans uppercase tracking-wider text-stone-500 font-semibold block mb-0.5">Today</span>
+            <span className="text-[9px] font-sans uppercase tracking-wider text-stone-500 font-semibold block mb-0.5">{t("today")}</span>
             <span className="font-mono text-stone-800 text-sm font-bold">₹{expensesToday.toLocaleString("en-IN")}</span>
           </div>
           <div className="bg-white border border-rose-200/20 px-4 py-2.5 rounded-xl min-w-[120px] text-center shadow-[0_1px_2px_rgba(0,0,0,0.025)]">
-            <span className="text-[9px] font-sans uppercase tracking-wider text-stone-500 font-semibold block mb-0.5">This Month</span>
+            <span className="text-[9px] font-sans uppercase tracking-wider text-stone-500 font-semibold block mb-0.5">{t("thisMonth")}</span>
             <span className="font-mono text-stone-800 text-sm font-bold">₹{expensesMonth.toLocaleString("en-IN")}</span>
           </div>
           <div className="bg-white border border-rose-200/20 px-4 py-2.5 rounded-xl min-w-[120px] text-center shadow-[0_1px_2px_rgba(0,0,0,0.025)]">
-            <span className="text-[9px] font-sans uppercase tracking-wider text-stone-500 font-semibold block mb-0.5">Annual Cost</span>
+            <span className="text-[9px] font-sans uppercase tracking-wider text-stone-500 font-semibold block mb-0.5">{t("annualCost")}</span>
             <span className="font-mono text-rose-800 text-sm font-bold">₹{expensesYear.toLocaleString("en-IN")}</span>
           </div>
         </div>
@@ -577,11 +803,11 @@ export default function DashboardView({
 
       {/* Today's Top 10 Expenses Box in Editorial Style */}
       <div className="bg-white border border-rose-200/30 p-6 rounded-2xl shadow-xs space-y-4">
-        <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+        <div className="flex items-center justify-between border-b border-stone-100 pb-3 gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
             <h3 className="text-xs uppercase tracking-wider font-bold text-stone-800 font-sans">
-              Today's High-Value Expenses (Top 10)
+              {t("todaysTopExpensesTitle")}
             </h3>
           </div>
           <span className="text-[10px] font-mono text-rose-700 bg-rose-50/80 px-2 py-0.5 rounded-md border border-rose-100 uppercase tracking-wider font-semibold">
@@ -591,7 +817,7 @@ export default function DashboardView({
 
         {todaysTopExpenses.length === 0 ? (
           <p className="text-xs text-stone-400 italic font-serif py-4 text-center">
-            No expenses registered for today ({targetDateStr}).
+            {t("noExpensesRegisteredToday", { date: targetDateStr })}
           </p>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -600,17 +826,20 @@ export default function DashboardView({
                 <div className="space-y-1 pr-3 overflow-hidden">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-[9px] bg-stone-200/60 text-stone-700 font-sans px-2 py-0.5 rounded font-bold uppercase tracking-wider">
-                      #{idx + 1} {e.category}
+                      #{idx + 1} {translateExpenseCategory(e.category, language)}
                     </span>
                     <span className="text-[9px] bg-rose-50 text-rose-700 font-sans px-2 py-0.5 rounded font-semibold border border-rose-200/30">
                       {e.subcategory}
                     </span>
                   </div>
                   <div className="font-serif italic text-stone-900 text-xs truncate max-w-[240px]" title={e.description}>
-                    {e.description || "No description provided"}
+                    {e.description || t("noDescProvided")}
                   </div>
                   <div className="text-[9px] font-mono text-stone-500 mt-0.5">
-                    Paid to: <span className="font-medium text-stone-700">{e.paidTo || "N/A"}</span> &bull; Mode: <span className="font-semibold text-stone-700">{e.paymentMode}</span>
+                    {t("paidToModeMeta", {
+                      paidTo: e.paidTo || "N/A",
+                      mode: translatePaymentMode(e.paymentMode, language),
+                    })}
                   </div>
                 </div>
                 <div className="text-right shrink-0">
@@ -636,11 +865,11 @@ export default function DashboardView({
                     <BarChart2 className="w-4 h-4" />
                   </span>
                   <h3 className="text-sm uppercase tracking-wider font-bold text-editorial-dark font-sans">
-                    Interactive Financial Performance ({targetYear})
+                    {t("financialPerformance", { year: targetYear })}
                   </h3>
                 </div>
                 <p className="text-xs text-editorial-primary/70 font-serif italic">
-                  Compare incoming revenue, stock procurements, and standalone expenses side-by-side.
+                  {t("compareIncoming")}
                 </p>
               </div>
 
@@ -656,7 +885,7 @@ export default function DashboardView({
                   }`}
                 >
                   <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                  Sales (Out)
+                  {t("salesOut")}
                 </button>
                 <button
                   type="button"
@@ -668,7 +897,7 @@ export default function DashboardView({
                   }`}
                 >
                   <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-                  Procurement (In)
+                  {t("procurementIn")}
                 </button>
                 <button
                   type="button"
@@ -680,7 +909,7 @@ export default function DashboardView({
                   }`}
                 >
                   <span className="w-2 h-2 rounded-full bg-rose-500"></span>
-                  Expenses (Out)
+                  {t("expensesOut")}
                 </button>
               </div>
             </div>
@@ -790,17 +1019,17 @@ export default function DashboardView({
                   const e = monthlyExpenses[hoveredMonthIdx];
                   const cashflow = s - p - e;
                   return (
-                    <div className="flex items-center justify-between w-full animate-fadeIn">
-                      <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 w-full animate-fadeIn">
+                      <div className="flex flex-wrap items-center gap-3">
                         <span className="text-xs font-bold text-stone-800 font-sans uppercase tracking-wider">
-                          {monthNames[hoveredMonthIdx]} Details:
+                          {t("monthDetailsPrefix", { month: monthNames[hoveredMonthIdx] })}
                         </span>
-                        <div className="flex items-center gap-3 text-[11px] font-mono">
-                          <span className="text-emerald-700">Sales: <strong>₹{s.toLocaleString("en-IN")}</strong></span>
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono">
+                          <span className="text-emerald-700">{t("salesShort")} <strong>₹{s.toLocaleString("en-IN")}</strong></span>
                           <span className="text-stone-300">|</span>
-                          <span className="text-amber-700">Procure: <strong>₹{p.toLocaleString("en-IN")}</strong></span>
+                          <span className="text-amber-700">{t("procure")}: <strong>₹{p.toLocaleString("en-IN")}</strong></span>
                           <span className="text-stone-300">|</span>
-                          <span className="text-rose-700">Operate: <strong>₹{e.toLocaleString("en-IN")}</strong></span>
+                          <span className="text-rose-700">{t("operate")}: <strong>₹{e.toLocaleString("en-IN")}</strong></span>
                         </div>
                       </div>
                       <span className={`text-xs font-sans px-2.5 py-0.5 rounded-md font-bold uppercase tracking-wide border ${
@@ -808,15 +1037,15 @@ export default function DashboardView({
                           ? "bg-emerald-50 text-emerald-800 border-emerald-100" 
                           : "bg-rose-50 text-rose-800 border-rose-100"
                       }`}>
-                        Net: {cashflow >= 0 ? "+" : ""}₹{cashflow.toLocaleString("en-IN")}
+                        {t("net")}: {cashflow >= 0 ? "+" : ""}₹{cashflow.toLocaleString("en-IN")}
                       </span>
                     </div>
                   );
                 })()
               ) : (
-                <div className="flex items-center gap-2 text-stone-400 text-xs italic font-serif mx-auto">
+                <div className="flex items-center gap-2 text-stone-400 text-xs italic font-serif mx-auto text-center">
                   <Activity className="w-4 h-4 text-stone-300 shrink-0" />
-                  Hover over columns to analyze monthly incoming/outgoing ledger balances.
+                  <span>{t("hoverColumnsHint")}</span>
                 </div>
               )}
             </div>
@@ -827,81 +1056,87 @@ export default function DashboardView({
             <div className="mt-4 p-4 border border-editorial-primary/10 bg-editorial-bg/30 rounded-xl space-y-3 animate-slideDown">
               <div className="flex items-center justify-between border-b border-stone-200/50 pb-2">
                 <span className="text-xs font-sans font-bold uppercase tracking-wider text-stone-700">
-                  Transaction Audit &bull; {monthNames[selectedMonthIdx]} {targetYear}
+                  {t("transactionAuditMonth", { month: monthNames[selectedMonthIdx], year: targetYear })}
                 </span>
                 <button
                   type="button"
                   onClick={() => setSelectedMonthIdx(null)}
                   className="text-stone-400 hover:text-stone-700 transition cursor-pointer text-xs"
                 >
-                  Clear filter
+                  {t("clearFilter")}
                 </button>
               </div>
 
               {(() => {
                 const selMonth = selectedMonthIdx;
-                const filteredSales = sales.filter(s => {
+                const filteredSales = activeSales.filter(s => {
                   if (!s.saleDate) return false;
                   const date = parseLocalDate(s.saleDate);
-                  return date.getMonth() === selMonth && date.getFullYear() === targetYear;
+                  return !Number.isNaN(date.getTime()) && date.getMonth() === selMonth && date.getFullYear() === targetYear;
                 });
 
                 const filteredPurchases = purchases.filter(p => {
                   if (!p.purchaseDate) return false;
                   const date = parseLocalDate(p.purchaseDate);
-                  return date.getMonth() === selMonth && date.getFullYear() === targetYear;
+                  return !Number.isNaN(date.getTime()) && date.getMonth() === selMonth && date.getFullYear() === targetYear;
                 });
 
-                const filteredExpenses = expenses.filter(e => {
+                const filteredExpenses = operationalExpenses.filter(e => {
                   if (!e.date) return false;
                   const date = parseLocalDate(e.date);
-                  return date.getMonth() === selMonth && date.getFullYear() === targetYear;
+                  return !Number.isNaN(date.getTime()) && date.getMonth() === selMonth && date.getFullYear() === targetYear;
                 });
 
-                const totalSales = filteredSales.reduce((acc, curr) => acc + curr.totalSaleValue, 0);
-                const totalExpenses = filteredExpenses.reduce((acc, curr) => acc + Number(curr.amount || 0), 0) + filteredPurchases.reduce((acc, curr) => acc + curr.totalPurchaseCost, 0);
+                const totalSales = roundCurrency(filteredSales.reduce((acc, curr) => acc + curr.totalSaleValue, 0));
+                const totalProcurement = roundCurrency(filteredPurchases.reduce((acc, curr) => acc + curr.totalPurchaseCost, 0));
+                const totalOpExpenses = roundCurrency(filteredExpenses.reduce((acc, curr) => acc + Number(curr.amount || 0), 0));
+                const totalOutflow = roundCurrency(totalOpExpenses + totalProcurement);
 
                 if (filteredSales.length === 0 && filteredPurchases.length === 0 && filteredExpenses.length === 0) {
-                  return <p className="text-xs text-stone-400 italic text-center py-2 font-serif">No transaction receipts recorded in this month.</p>;
+                  return <p className="text-xs text-stone-400 italic text-center py-2 font-serif">{t("noReceiptsInMonth")}</p>;
                 }
 
                 return (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[11px] font-sans">
                     <div className="space-y-1.5 bg-white p-3 rounded-lg border border-stone-200/30">
-                      <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider">Month Sales Receipts ({filteredSales.length})</span>
+                      <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider">
+                        {t("activeMonthSales", { count: filteredSales.length })}
+                      </span>
                       <div className="max-h-[100px] overflow-y-auto divide-y divide-stone-100 pr-1 space-y-1">
                         {filteredSales.map(s => (
                           <div key={s.id} className="flex justify-between py-1 text-stone-600 font-serif">
-                            <span className="truncate">{s.customerName} ({s.plantName || "Multiple Items"})</span>
+                            <span className="truncate">{s.customerName} ({s.plantName || t("multipleItems")})</span>
                             <span className="font-mono font-bold text-stone-800">₹{s.totalSaleValue.toLocaleString("en-IN")}</span>
                           </div>
                         ))}
                       </div>
                       <div className="border-t border-stone-100 pt-1.5 flex justify-between font-bold text-stone-800">
-                        <span>Sum Total Sales:</span>
+                        <span>{t("netActiveSalesLabel")}</span>
                         <span className="font-mono text-emerald-700">₹{totalSales.toLocaleString("en-IN")}</span>
                       </div>
                     </div>
 
                     <div className="space-y-1.5 bg-white p-3 rounded-lg border border-stone-200/30">
-                      <span className="text-[10px] font-bold text-rose-800 uppercase tracking-wider">Month Expenses & Buy Orders ({filteredExpenses.length + filteredPurchases.length})</span>
+                      <span className="text-[10px] font-bold text-rose-800 uppercase tracking-wider">
+                        {t("opCostsAndBuyOrders", { count: filteredExpenses.length + filteredPurchases.length })}
+                      </span>
                       <div className="max-h-[100px] overflow-y-auto divide-y divide-stone-100 pr-1 space-y-1">
                         {filteredPurchases.map(p => (
                           <div key={p.id} className="flex justify-between py-1 text-amber-800 font-serif">
-                            <span className="truncate">Buy: {p.plantName}</span>
+                            <span className="truncate">{t("buyPrefix")} {p.plantName}</span>
                             <span className="font-mono font-bold">₹{p.totalPurchaseCost.toLocaleString("en-IN")}</span>
                           </div>
                         ))}
                         {filteredExpenses.map(e => (
                           <div key={e.id} className="flex justify-between py-1 text-rose-800 font-serif">
-                            <span className="truncate">{e.category}: {e.subcategory}</span>
+                            <span className="truncate">{translateExpenseCategory(e.category, language)}: {e.subcategory}</span>
                             <span className="font-mono font-bold">₹{Number(e.amount).toLocaleString("en-IN")}</span>
                           </div>
                         ))}
                       </div>
-                      <div className="border-t border-stone-100 pt-1.5 flex justify-between font-bold text-stone-800">
-                        <span>Sum Total Spent:</span>
-                        <span className="font-mono text-rose-700">₹{totalExpenses.toLocaleString("en-IN")}</span>
+                      <div className="border-t border-stone-100 pt-1.5 flex justify-between font-bold text-stone-800 gap-2">
+                        <span>{t("totalOutflowBreakdown", { buy: totalProcurement.toLocaleString("en-IN"), ops: totalOpExpenses.toLocaleString("en-IN") })}</span>
+                        <span className="font-mono text-rose-700 shrink-0">₹{totalOutflow.toLocaleString("en-IN")}</span>
                       </div>
                     </div>
                   </div>
@@ -919,11 +1154,11 @@ export default function DashboardView({
                 <Calendar className="w-4 h-4" />
               </span>
               <h3 className="text-sm uppercase tracking-wider font-bold text-editorial-dark font-sans">
-                Seasonal Crop Inflow
+                {t("seasonalCropInflow")}
               </h3>
             </div>
             <p className="text-xs text-editorial-primary/70 mb-6 font-serif italic leading-relaxed">
-              Real customer demand split by botanical peak harvest cycles.
+              {t("realCustomerDemand")}
             </p>
 
             {/* Premium Concentric Circle Gauge */}
@@ -961,7 +1196,7 @@ export default function DashboardView({
                         strokeDashoffset={strokeOffset}
                         fill="transparent"
                         className="transition-all duration-1000 ease-out"
-                        title={`${season}: ${Math.round(percent * 100)}%`}
+                        title={`${translateSeason(season, language)}: ${Math.round(percent * 100)}%`}
                       />
                     );
                   });
@@ -990,11 +1225,11 @@ export default function DashboardView({
                   <div key={season} className={`p-2.5 rounded-xl border ${activeStyle.bg} ${activeStyle.border} flex flex-col justify-between hover:scale-[1.01] transition-transform`}>
                     <div className="flex items-center gap-1.5">
                       <span className={`w-1.5 h-1.5 rounded-full ${activeStyle.dot}`} />
-                      <span className="font-serif font-bold text-stone-800 text-[11px]">{season}</span>
+                      <span className="font-serif font-bold text-stone-800 text-[11px]">{translateSeason(season, language)}</span>
                     </div>
                     <div className="mt-1.5 text-right">
                       <span className={`font-mono text-[11px] font-extrabold ${activeStyle.text}`}>₹{rev.toLocaleString("en-IN")}</span>
-                      <span className="text-[9px] text-stone-500 font-mono block">Contribution: {percentage}%</span>
+                      <span className="text-[9px] text-stone-500 font-mono block">{t("contribution")}: {percentage}%</span>
                     </div>
                   </div>
                 );
@@ -1005,7 +1240,7 @@ export default function DashboardView({
           <div className="mt-6 p-4 bg-editorial-bg rounded-xl flex items-start gap-3 border border-editorial-primary/5 select-none">
             <Lightbulb className="w-4 h-4 text-editorial-accent shrink-0 mt-0.5" />
             <p className="text-[11px] text-editorial-primary/80 leading-relaxed font-serif italic">
-              <strong>Seasonal Tip:</strong> Plan ahead to double seedlings for high-yield species with short bloom cycles.
+              <strong>{t("seasonalTipLabel")}</strong> {t("seasonalTipText")}
             </p>
           </div>
         </div>
@@ -1015,20 +1250,20 @@ export default function DashboardView({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Low Stock Alerts */}
         <div className="bg-white border border-editorial-primary/10 p-6 md:p-8 rounded-2xl shadow-xs">
-          <div className="flex items-center justify-between border-b border-editorial-primary/10 pb-4 mb-4">
+          <div className="flex items-center justify-between border-b border-editorial-primary/10 pb-4 mb-4 gap-2 flex-wrap">
             <h3 className="text-sm uppercase tracking-wider font-bold text-editorial-dark font-sans flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-red-700/80" />
-              Depleted / Low Stock Warnings (≤ 100)
+              <AlertTriangle className="w-4 h-4 text-red-700/80 shrink-0" />
+              <span>{t("lowStockWarningsTitle")}</span>
             </h3>
-            <span className="bg-red-50 text-red-700 border border-red-200/40 text-[10px] font-sans uppercase tracking-wider px-2.5 py-0.5 rounded-full font-bold">
-              {lowStockItems.length} alerts
+            <span className="bg-red-50 text-red-700 border border-red-200/40 text-[10px] font-sans uppercase tracking-wider px-2.5 py-0.5 rounded-full font-bold shrink-0">
+              {t("alertsCount", { count: lowStockItems.length })}
             </span>
           </div>
 
           <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
             {lowStockItems.length === 0 ? (
               <p className="text-xs text-editorial-primary/60 italic text-center py-12 font-serif">
-                All plant storage shelves are adequately stocked!
+                {t("allShelvesAdequatelyStocked")}
               </p>
             ) : (
               lowStockItems.map((item) => (
@@ -1036,11 +1271,15 @@ export default function DashboardView({
                   <div className="space-y-0.5">
                     <span className="font-serif font-bold text-editorial-dark text-[13px]">{item.plantName}</span>
                     <span className="text-editorial-primary/70 font-mono block text-[10px]">
-                      Size: {item.plantSize} &bull; ₹{item.sellingPrice}/ea &bull; Value: ₹{(item.sellingPrice * item.quantityAvailable).toLocaleString("en-IN")}
+                      {t("sizeValueLine", {
+                        size: item.plantSize,
+                        price: item.sellingPrice,
+                        value: (item.sellingPrice * item.quantityAvailable).toLocaleString("en-IN"),
+                      })}
                     </span>
                   </div>
                   <span className="font-bold text-red-700 bg-red-100/60 px-2 py-1 rounded text-[11px] whitespace-nowrap shrink-0">
-                    {item.quantityAvailable} units
+                    {item.quantityAvailable} {t("units")}
                   </span>
                 </div>
               ))
@@ -1054,20 +1293,22 @@ export default function DashboardView({
           <div>
             <h3 className="text-[10px] uppercase tracking-[0.15em] font-bold text-editorial-primary/60 flex items-center gap-1.5 mb-3">
               <Award className="w-4 h-4 text-editorial-accent" />
-              Fast Movers (Best Sellers)
+              <span>{t("fastMoversTitle")}</span>
             </h3>
             <div className="grid grid-cols-1 gap-2">
               {fastMovers.length === 0 ? (
-                <p className="text-xs text-editorial-primary/50 italic font-serif">No sales tracked yet.</p>
+                <p className="text-xs text-editorial-primary/50 italic font-serif">{t("noSalesTrackedYet")}</p>
               ) : (
                 fastMovers.map((m, idx) => (
                   <div key={idx} className="flex flex-col sm:flex-row sm:items-center justify-between bg-editorial-bg p-3 rounded-xl text-xs hover:bg-editorial-primary/5 transition gap-1.5">
                     <div>
                       <span className="font-serif font-semibold text-editorial-dark">{m.plantName}</span>
-                      <span className="text-[10px] text-editorial-primary/70 font-mono block">Size: {m.plantSize} &bull; Avg Rate: ₹{m.price}/ea</span>
+                      <span className="text-[10px] text-editorial-primary/70 font-mono block">
+                        {t("sizeAvgRateLine", { size: m.plantSize, price: m.price })}
+                      </span>
                     </div>
                     <span className="text-editorial-primary font-bold font-mono text-[11px] whitespace-nowrap">
-                      {m.qty} sold &bull; Sum: ₹{m.rev.toLocaleString("en-IN")}
+                      {t("soldAndSum", { qty: m.qty, rev: m.rev.toLocaleString("en-IN") })}
                     </span>
                   </div>
                 ))
@@ -1079,22 +1320,26 @@ export default function DashboardView({
           <div>
             <h3 className="text-[10px] uppercase tracking-[0.15em] font-bold text-editorial-primary/60 flex items-center gap-1.5 mb-3">
               <Activity className="w-4 h-4 text-editorial-primary/50" />
-              Slow Movers (Low Sales Activity)
+              <span>{t("slowMoversTitle")}</span>
             </h3>
             <div className="grid grid-cols-1 gap-2">
               {slowMovers.length === 0 ? (
-                <p className="text-xs text-editorial-primary/50 italic font-serif">No catalog entries registered.</p>
+                <p className="text-xs text-editorial-primary/50 italic font-serif">{t("noCatalogEntries")}</p>
               ) : (
                 slowMovers.map((m, idx) => (
                   <div key={idx} className="flex flex-col sm:flex-row sm:items-center justify-between bg-white p-3 rounded-xl text-xs border border-editorial-primary/5 hover:border-editorial-primary/20 transition gap-1.5">
                     <div>
                       <span className="font-serif text-editorial-primary font-medium">{m.plantName}</span>
                       <span className="text-[10px] text-editorial-primary/60 font-mono block">
-                        Size: {m.plantSize} &bull; Rate: ₹{m.sellingPrice}/ea &bull; Asset: ₹{m.totalValue.toLocaleString("en-IN")}
+                        {t("sizeRateAssetLine", {
+                          size: m.plantSize,
+                          price: m.sellingPrice,
+                          asset: m.totalValue.toLocaleString("en-IN"),
+                        })}
                       </span>
                     </div>
                     <span className="text-editorial-primary/70 font-mono text-[10px] whitespace-nowrap font-medium">
-                      {m.sold} sold &bull; stock: {m.stock}
+                      {t("soldAndStock", { sold: m.sold, stock: m.stock })}
                     </span>
                   </div>
                 ))
@@ -1109,20 +1354,18 @@ export default function DashboardView({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between border-b border-editorial-primary/10 pb-5 mb-6 gap-4">
           <div className="space-y-1">
             <h3 className="text-sm uppercase tracking-wider font-bold text-editorial-dark font-sans flex items-center gap-2">
-              <Activity className="w-4 h-4 text-editorial-primary" />
-              {language === "en" ? "Recent Transactions Master Ledger" : "ఇటీవలి లావాదేవీల మాస్టర్ లెడ్జర్"}
+              <Activity className="w-4 h-4 text-editorial-primary shrink-0" />
+              <span>{t("recentTxMasterLedger")}</span>
             </h3>
             <p className="text-xs text-editorial-primary/70 font-serif italic">
-              {language === "en" 
-                ? "Review, edit figures, or cancel (delete) mistaken receipts which recalculates inventory level automatically." 
-                : "లావాదేవీలను సమీక్షించండి, సవరించండి లేదా తప్పుగా నమోదైన రశీదులను తొలగించండి, ఇది ఇన్వెంటరీ స్థాయిలను స్వయంచాలకంగా లెక్కిస్తుంది."}
+              {t("recentTxMasterSubtitle")}
             </p>
           </div>
 
           {/* Filters and Search Bar combo */}
           <div className="flex flex-wrap items-center gap-3">
             {/* Filter buttons */}
-            <div className="inline-flex bg-editorial-bg p-1 rounded-xl border border-editorial-primary/10 text-xs font-sans">
+            <div className="inline-flex flex-wrap bg-editorial-bg p-1 rounded-xl border border-editorial-primary/10 text-xs font-sans">
               <button
                 type="button"
                 onClick={() => setTxFilter("all")}
@@ -1130,7 +1373,7 @@ export default function DashboardView({
                   txFilter === "all" ? "bg-white text-editorial-dark shadow-xs border border-editorial-primary/5" : "text-editorial-primary/70 hover:text-editorial-dark hover:bg-stone-50"
                 }`}
               >
-                {language === "en" ? "All Receipts" : "అన్ని రశీదులు"}
+                {t("allReceipts")}
               </button>
               <button
                 type="button"
@@ -1139,7 +1382,7 @@ export default function DashboardView({
                   txFilter === "sale" ? "bg-white text-editorial-dark shadow-xs border border-editorial-primary/5" : "text-editorial-primary/70 hover:text-editorial-dark hover:bg-stone-50"
                 }`}
               >
-                {language === "en" ? "Sales (Out)" : "అమ్మకాలు (అవుట్)"}
+                {t("salesOut")}
               </button>
               <button
                 type="button"
@@ -1148,7 +1391,7 @@ export default function DashboardView({
                   txFilter === "purchase" ? "bg-white text-editorial-dark shadow-xs border border-editorial-primary/5" : "text-editorial-primary/70 hover:text-editorial-dark hover:bg-stone-50"
                 }`}
               >
-                {language === "en" ? "Purchases (In)" : "కొనుగోళ్లు (ఇన్)"}
+                {t("purchasesIn")}
               </button>
               <button
                 type="button"
@@ -1157,7 +1400,7 @@ export default function DashboardView({
                   txFilter === "expense" ? "bg-white text-editorial-dark shadow-xs border border-editorial-primary/5" : "text-editorial-primary/70 hover:text-editorial-dark hover:bg-stone-50"
                 }`}
               >
-                {language === "en" ? "Expenses (Out)" : "ఖర్చులు (అవుట్)"}
+                {t("expensesOut")}
               </button>
             </div>
 
@@ -1166,7 +1409,7 @@ export default function DashboardView({
               <Search className="absolute left-3 top-2.5 w-3.5 h-3.5 text-editorial-primary/40" />
               <input
                 type="text"
-                placeholder="Search Buyer, Supplier, Plant..."
+                placeholder={t("searchBuyerSupplierPlant")}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="pl-9 pr-3 py-1.5 bg-editorial-bg border border-editorial-primary/10 rounded-xl text-xs outline-none focus:border-editorial-primary/30 w-44 md:w-56"
@@ -1180,97 +1423,135 @@ export default function DashboardView({
           <table className="w-full text-left text-xs font-sans border-collapse">
             <thead>
               <tr className="border-b border-editorial-primary/5 text-[9px] uppercase tracking-wider text-editorial-primary/60 font-bold">
-                <th className="py-3 px-4">Date</th>
-                <th className="py-3 px-4">Type</th>
-                <th className="py-3 px-4">Botanical Description & Size</th>
-                <th className="py-3 px-4">Client / Supplier Name</th>
-                <th className="py-3 px-4 text-center">Qty</th>
-                <th className="py-3 px-4 text-right">Unit Rate</th>
-                <th className="py-3 px-4 text-right">Total Net</th>
-                {!isReadOnly && <th className="py-3 px-4 text-center w-36">Actions</th>}
+                <th className="py-3 px-4">{t("thDate")}</th>
+                <th className="py-3 px-4">{t("thType")}</th>
+                <th className="py-3 px-4">{t("thBotanicalDescSize")}</th>
+                <th className="py-3 px-4">{t("thClientSupplierName")}</th>
+                <th className="py-3 px-4 text-center">{t("qty")}</th>
+                <th className="py-3 px-4 text-right">{t("thUnitRate")}</th>
+                <th className="py-3 px-4 text-right">{t("thTotalNet")}</th>
+                {!isReadOnly && <th className="py-3 px-4 text-center w-36">{t("actions")}</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-editorial-primary/5">
               {filteredTransactions.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-16 text-center text-editorial-primary/40 italic font-serif">
-                    No matching botanical transactions found in active ledger records.
+                    {t("noMatchingTxFound")}
                   </td>
                 </tr>
               ) : (
                 filteredTransactions.map((tx) => (
-                  <tr key={tx.id} className="hover:bg-editorial-primary/5 transition duration-150 rounded">
+                  <tr
+                    key={tx.id}
+                    className={`hover:bg-editorial-primary/5 transition duration-150 rounded ${
+                      tx.isCancelled ? "opacity-60 bg-stone-50/70" : ""
+                    }`}
+                  >
                     <td className="py-3.5 px-4 font-mono text-editorial-dark whitespace-nowrap">{tx.date}</td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
-                      {tx.type === "sale" ? (
-                        <span className="inline-flex items-center gap-1 bg-green-50 text-green-800 border border-green-200/40 text-[9px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider select-none">
-                          <ArrowUpRight className="w-3 h-3 text-green-700 font-bold" />
-                          Sale Rec
-                        </span>
-                      ) : tx.type === "purchase" ? (
-                        <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-900 border border-amber-200/40 text-[9px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider select-none">
-                          <ArrowDownLeft className="w-3 h-3 text-amber-800 font-bold" />
-                          Purchase
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 bg-rose-50 text-rose-900 border border-rose-200/40 text-[9px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider select-none">
-                          <Banknote className="w-3 h-3 text-rose-800 font-bold" />
-                          Expense
-                        </span>
-                      )}
+                      <div className="flex flex-col items-start gap-1">
+                        {tx.type === "sale" ? (
+                          <span className={`inline-flex items-center gap-1 border text-[9px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider select-none ${
+                            tx.isCancelled
+                              ? "bg-stone-100 text-stone-600 border-stone-200 line-through"
+                              : "bg-green-50 text-green-800 border-green-200/40"
+                          }`}>
+                            <ArrowUpRight className="w-3 h-3 font-bold" />
+                            {tx.isCancelled ? t("badgeCancelled") : t("badgeSaleRec")}
+                          </span>
+                        ) : tx.type === "purchase" ? (
+                          <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-900 border border-amber-200/40 text-[9px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider select-none">
+                            <ArrowDownLeft className="w-3 h-3 text-amber-800 font-bold" />
+                            {t("badgePurchase")}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 bg-rose-50 text-rose-900 border border-rose-200/40 text-[9px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider select-none">
+                            <Banknote className="w-3 h-3 text-rose-800 font-bold" />
+                            {tx.isLinkedPurchase ? t("badgeLinkedPur") : t("badgeExpense")}
+                          </span>
+                        )}
+                        {tx.offlinePendingSync && (
+                          <span className="text-[8px] font-mono uppercase bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">
+                            {t("offlineSync")}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3.5 px-4">
-                      <div className="font-serif font-bold text-editorial-dark text-[13px]">{tx.plantName}</div>
-                      <div className="text-[10px] text-editorial-primary/60 font-mono mt-0.5">Size: {tx.plantSize} &bull; {tx.invoiceOrCode}</div>
+                      <div className={`font-serif font-bold text-editorial-dark text-[13px] ${tx.isCancelled ? "line-through" : ""}`}>
+                        {tx.plantName}
+                      </div>
+                      <div className="text-[10px] text-editorial-primary/60 font-mono mt-0.5">
+                        {t("size")}: {tx.type === "expense" ? translatePaymentMode(tx.plantSize, language) : tx.plantSize} &bull; {tx.invoiceOrCode}
+                      </div>
                     </td>
                     <td className="py-3.5 px-4 font-serif italic text-editorial-dark">{tx.personName}</td>
                     <td className="py-3.5 px-4 text-center font-mono font-bold text-editorial-dark">{tx.quantity}</td>
                     <td className="py-3.5 px-4 text-right font-mono text-editorial-primary">₹{tx.price.toLocaleString("en-IN")}</td>
-                    <td className="py-3.5 px-4 text-right font-mono font-bold text-editorial-dark text-[13px]">₹{tx.total.toLocaleString("en-IN")}</td>
+                    <td className={`py-3.5 px-4 text-right font-mono font-bold text-editorial-dark text-[13px] ${tx.isCancelled ? "line-through text-stone-400" : ""}`}>
+                      ₹{tx.total.toLocaleString("en-IN")}
+                    </td>
                     {!isReadOnly && (
                       <td className="py-3.5 px-4">
                         <div className="flex items-center justify-center gap-2">
                           {tx.type !== "expense" ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setEditingTx({
-                                    id: tx.id,
-                                    type: tx.type,
-                                    date: tx.date,
-                                    personName: tx.personName,
-                                    quantity: tx.quantity,
-                                    price: tx.price,
-                                    plantName: tx.plantName,
-                                    plantSize: tx.plantSize,
-                                  })
-                                }
-                                className="p-1 px-2.5 rounded-lg hover:bg-editorial-primary/10 text-editorial-primary transition cursor-pointer flex items-center gap-1 font-bold text-[9px] uppercase tracking-wider bg-editorial-bg border border-editorial-primary/5 hover:border-editorial-primary/15"
-                                title="Edit this entry"
-                              >
-                                <Edit2 className="w-3 h-3" />
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setDeletingTx({
-                                    id: tx.id,
-                                    type: tx.type,
-                                    description: `"${tx.plantName} (${tx.plantSize})" recorded on ${tx.date} for ₹${tx.total}`,
-                                  })
-                                }
-                                className="p-1 px-2.5 rounded-lg hover:bg-red-50 text-red-700 transition cursor-pointer flex items-center gap-1 font-bold text-[9px] uppercase tracking-wider bg-red-50/10 border border-red-200/20"
-                                title="Delete entry"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                                Cancel
-                              </button>
-                            </>
+                            tx.isCancelled ? (
+                              <span className="text-[9px] font-mono uppercase text-stone-400">
+                                {t("stockRestored")}
+                              </span>
+                            ) : (
+                              <>
+                                {((tx.type === "sale" && canEditOrCancelSale) ||
+                                  (tx.type === "purchase" && canEditPurchase)) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setTxActionError(null);
+                                      setEditingTx({
+                                        id: tx.type === "sale" ? tx.saleId : tx.id,
+                                        type: tx.type,
+                                        date: tx.date,
+                                        personName: tx.personName,
+                                        quantity: tx.quantity,
+                                        price: tx.price,
+                                        plantName: tx.plantName,
+                                        variety: "variety" in tx ? tx.variety : undefined,
+                                        plantSize: tx.plantSize,
+                                        isMultiItem: "isMultiItem" in tx ? tx.isMultiItem : false,
+                                      });
+                                    }}
+                                    className="p-1 px-2.5 rounded-lg hover:bg-editorial-primary/10 text-editorial-primary transition cursor-pointer flex items-center gap-1 font-bold text-[9px] uppercase tracking-wider bg-editorial-bg border border-editorial-primary/5 hover:border-editorial-primary/15 whitespace-nowrap"
+                                    title={t("editThisEntryTitle")}
+                                  >
+                                    <Edit2 className="w-3 h-3" />
+                                    <span>{t("edit")}</span>
+                                  </button>
+                                )}
+                                {((tx.type === "sale" && canEditOrCancelSale) ||
+                                  (tx.type === "purchase" && canDeletePurchase)) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setTxActionError(null);
+                                      setDeletingTx({
+                                        id: tx.type === "sale" ? tx.saleId : tx.id,
+                                        type: tx.type,
+                                        description: `"${tx.plantName} (${tx.plantSize})" (${tx.date}, ₹${tx.total})`,
+                                      });
+                                    }}
+                                    className="p-1 px-2.5 rounded-lg hover:bg-red-50 text-red-700 transition cursor-pointer flex items-center gap-1 font-bold text-[9px] uppercase tracking-wider bg-red-50/10 border border-red-200/20 whitespace-nowrap"
+                                    title={tx.type === "sale" ? t("cancelInvoiceRestoreTitle") : t("deletePurchaseTitle")}
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>{t("cancel")}</span>
+                                  </button>
+                                )}
+                              </>
+                            )
                           ) : (
                             <span className="text-[10px] text-stone-400 font-sans uppercase tracking-[0.1em] italic font-bold">
-                              Go to Expenses Tab
+                              {tx.isLinkedPurchase ? t("inPurchasesTab") : t("goToExpensesTab")}
                             </span>
                           )}
                         </div>
@@ -1291,7 +1572,7 @@ export default function DashboardView({
             <div className="bg-editorial-primary text-white px-6 py-4 flex items-center justify-between">
               <span className="font-sans uppercase tracking-wider text-xs font-bold flex items-center gap-1.5">
                 <Edit2 className="w-4 h-4 text-editorial-accent-light" />
-                Edit {editingTx.type === "sale" ? "Retail Sales Invoice" : "Supplier Procurement"}
+                {editingTx.type === "sale" ? t("editSaleInvoiceHeading") : t("editSupplierProcHeading")}
               </span>
               <button
                 onClick={() => setEditingTx(null)}
@@ -1302,16 +1583,48 @@ export default function DashboardView({
             </div>
 
             <form onSubmit={handleEditSaveSubmit} className="p-6 md:p-8 space-y-5">
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">Botanical Product (Type)</label>
-                <div className="font-serif font-bold text-editorial-dark bg-editorial-bg p-3 rounded-lg border border-editorial-primary/5">
-                  {editingTx.plantName} ({editingTx.plantSize})
+              {txActionError && (
+                <div className="bg-red-50 border border-red-200 text-red-800 text-xs rounded-xl p-3 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <span>{txActionError}</span>
                 </div>
-              </div>
+              )}
+
+              {editingTx.type === "purchase" ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">{t("plantName")}</label>
+                    <input
+                      type="text"
+                      required
+                      value={editingTx.plantName}
+                      onChange={(e) => setEditingTx({ ...editingTx, plantName: e.target.value })}
+                      className="w-full text-xs font-serif bg-editorial-bg border border-editorial-primary/10 rounded-lg p-2.5 text-editorial-dark"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">{t("plantSize")}</label>
+                    <input
+                      type="text"
+                      required
+                      value={editingTx.plantSize}
+                      onChange={(e) => setEditingTx({ ...editingTx, plantSize: e.target.value })}
+                      className="w-full text-xs font-mono bg-editorial-bg border border-editorial-primary/10 rounded-lg p-2.5 text-editorial-dark"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">{t("botanicalProductType")}</label>
+                  <div className="font-serif font-bold text-editorial-dark bg-editorial-bg p-3 rounded-lg border border-editorial-primary/5">
+                    {editingTx.plantName} ({editingTx.plantSize})
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">Transaction Date</label>
+                  <label className="text-[10px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">{t("transactionDate")}</label>
                   <input
                     type="date"
                     required
@@ -1323,7 +1636,7 @@ export default function DashboardView({
 
                 <div className="space-y-1.5">
                   <label className="text-[10px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">
-                    {editingTx.type === "sale" ? "Buyer / Customer" : "Wholesale Supplier"}
+                    {editingTx.type === "sale" ? t("buyerCustomerLabel") : t("wholesaleSupplierLabel")}
                   </label>
                   <input
                     type="text"
@@ -1335,50 +1648,58 @@ export default function DashboardView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <span className="flex justify-between">
-                    <label className="text-[10px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">Quantity</label>
-                    {editingTx.type === "sale" && (
-                      <span className="text-[9px] text-editorial-accent font-semibold">Max Limit: {getEditingSaleStockLimit()}</span>
-                    )}
-                  </span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    pattern="[0-9]*"
-                    required
-                    value={editingTx.quantity || ""}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === "" || /^\d+$/.test(val)) {
-                        setEditingTx({ ...editingTx, quantity: val === "" ? 0 : parseInt(val, 10) });
-                      }
-                    }}
-                    className="w-full text-xs font-mono bg-editorial-bg border border-editorial-primary/10 rounded-lg p-2.5 text-editorial-dark"
-                  />
-                </div>
+              {!editingTx.isMultiItem ? (
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <span className="flex justify-between gap-1 flex-wrap">
+                      <label className="text-[10px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">{t("quantityLabel")}</label>
+                      {editingTx.type === "sale" && (
+                        <span className="text-[9px] text-editorial-accent font-semibold">
+                          {t("maxLimitLabel", { limit: getEditingSaleStockLimit() })}
+                        </span>
+                      )}
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      required
+                      value={editingTx.quantity || ""}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === "" || /^\d+$/.test(val)) {
+                          setEditingTx({ ...editingTx, quantity: val === "" ? 0 : parseInt(val, 10) });
+                        }
+                      }}
+                      className="w-full text-xs font-mono bg-editorial-bg border border-editorial-primary/10 rounded-lg p-2.5 text-editorial-dark"
+                    />
+                  </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-[10px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">Price Per Unit (₹)</label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    required
-                    value={editingTx.price || ""}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === "" || /^\d*\.?\d*$/.test(val)) {
-                        setEditingTx({ ...editingTx, price: val === "" ? 0 : parseFloat(val) });
-                      }
-                    }}
-                    className="w-full text-xs font-mono bg-editorial-bg border border-editorial-primary/10 rounded-lg p-2.5 text-editorial-dark"
-                  />
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">{t("pricePerUnitLabel")}</label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      required
+                      value={editingTx.price || ""}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === "" || /^\d*\.?\d*$/.test(val)) {
+                          setEditingTx({ ...editingTx, price: val === "" ? 0 : parseFloat(val) });
+                        }
+                      }}
+                      className="w-full text-xs font-mono bg-editorial-bg border border-editorial-primary/10 rounded-lg p-2.5 text-editorial-dark"
+                    />
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="text-[11px] text-stone-600 bg-stone-50 border border-stone-200 rounded-xl p-3 font-serif italic">
+                  {t("multiLinePreservedNote")}
+                </div>
+              )}
 
               <div className="bg-editorial-bg p-4 rounded-xl border border-editorial-primary/10 flex justify-between items-center">
-                <span className="text-xs font-serif italic text-editorial-primary">Recomputed Bill Value:</span>
+                <span className="text-xs font-serif italic text-editorial-primary">{t("recomputedBillValue")}</span>
                 <span className="text-lg font-mono font-bold text-editorial-dark">₹{(editingTx.quantity * editingTx.price).toLocaleString("en-IN")}</span>
               </div>
 
@@ -1388,14 +1709,14 @@ export default function DashboardView({
                   onClick={() => setEditingTx(null)}
                   className="flex-1 py-3 px-4 rounded-full font-serif font-bold text-stone-500 hover:text-stone-700 bg-stone-100 hover:bg-stone-200 text-xs transition uppercase tracking-wider"
                 >
-                  Discard
+                  {t("discard")}
                 </button>
                 <button
                   type="submit"
                   className="flex-1 py-3 px-4 rounded-full bg-editorial-primary hover:bg-editorial-dark text-white font-bold text-xs uppercase tracking-widest transition flex items-center justify-center gap-2"
                 >
                   <Save className="w-4 h-4" />
-                  Save Changes
+                  <span>{t("saveChanges")}</span>
                 </button>
               </div>
             </form>
@@ -1411,11 +1732,18 @@ export default function DashboardView({
               <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center mx-auto text-red-600 mb-2">
                 <Trash2 className="w-6 h-6" />
               </div>
-              <h3 className="font-serif font-bold text-[17px] text-stone-800">Cancel & Delete transaction?</h3>
+              <h3 className="font-serif font-bold text-[17px] text-stone-800">{t("cancelDeleteTxHeading")}</h3>
               <p className="text-xs text-stone-500 leading-relaxed font-serif italic">
-                You are deleting receipt context for <strong className="text-stone-700">{deletingTx.description}</strong>. Live catalog inventories will adjust to reverse this item automatically. This cannot be undone.
+                {t("cancelDeleteTxBody", { desc: deletingTx.description })}
               </p>
             </div>
+
+            {txActionError && (
+              <div className="bg-red-50 border border-red-200 text-red-800 text-xs rounded-xl p-3 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <span>{txActionError}</span>
+              </div>
+            )}
 
             <div className="flex gap-3">
               <button
@@ -1423,14 +1751,14 @@ export default function DashboardView({
                 onClick={() => setDeletingTx(null)}
                 className="flex-1 py-3 rounded-full hover:bg-stone-100 text-stone-500 font-bold font-sans text-xs uppercase tracking-wide border border-stone-200/60"
               >
-                Go Back
+                {t("goBack")}
               </button>
               <button
                 type="button"
                 onClick={handleConfirmDelete}
                 className="flex-1 py-3 rounded-full bg-red-600 hover:bg-red-700 text-white font-bold font-sans text-xs uppercase tracking-wider"
               >
-                Yes, Delete Rec
+                {t("yesDeleteRec")}
               </button>
             </div>
           </div>

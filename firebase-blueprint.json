@@ -1,105 +1,232 @@
 {
   "entities": {
+    "AuthUser": {
+      "title": "AuthUser",
+      "description": "Verified Firebase Auth UID to Nursery RBAC mapping.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-:]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["Owner", "Manager", "Sales Staff", "Viewer"] },
+        "active": { "type": "boolean" },
+        "linkedProfileId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "OperatorInvite": {
+      "title": "OperatorInvite",
+      "description": "Owner-issued email authorization binding an operator Google account to a canonical role.",
+      "type": "object",
+      "properties": {
+        "emailLower": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["Owner", "Manager", "Sales Staff", "Viewer"] },
+        "linkedProfileId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "claimed", "revoked"] },
+        "invitedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "claimedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["emailLower", "role", "status", "invitedByUid", "createdAt", "updatedAt"]
+    },
+    "OwnerBootstrap": {
+      "title": "OwnerBootstrap",
+      "description": "One-time controlled initial Owner bootstrap seal document.",
+      "type": "object",
+      "properties": {
+        "completed": { "type": "boolean" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "pendingEmail": { "type": "string", "maxLength": 160 },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["completed", "ownerUid", "claimedAt"]
+    },
     "InventoryItem": {
       "title": "InventoryItem",
       "description": "Represents a single plant variety item in stock.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique inventory identifier" },
-        "plantName": { "type": "string", "description": "The name of the plant variety" },
-        "plantSize": { "type": "string", "description": "The size classification, e.g. 1 ft, 2 ft, Creeper" },
-        "quantityAvailable": { "type": "integer", "description": "Number of available units in stock" },
-        "sellingPrice": { "type": "number", "description": "The unit selling price in Rupees" }
+        "id": { "type": "string", "maxLength": 128 },
+        "plantName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "variety": { "type": "string", "maxLength": 120 },
+        "plantSize": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "quantityAvailable": { "type": "integer" },
+        "sellingPrice": { "type": "number" }
       },
-      "required": ["id", "plantName", "plantSize", "quantityAvailable", "sellingPrice"]
+      "required": ["plantName", "plantSize", "quantityAvailable", "sellingPrice"]
     },
     "PurchaseRecord": {
       "title": "PurchaseRecord",
       "description": "Represents a bulk plant purchase record from a supplier.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique purchase record identifier" },
-        "purchaseDate": { "type": "string", "format": "date", "description": "Date of purchase in YYYY-MM-DD" },
-        "supplierName": { "type": "string", "description": "Supplier's name" },
-        "plantName": { "type": "string", "description": "Name of the plant purchased" },
-        "plantSize": { "type": "string", "description": "Size of the plant purchased" },
-        "quantityPurchased": { "type": "integer", "description": "Quantity purchased in units" },
-        "costPerUnit": { "type": "number", "description": "Cost per single unit in Rupees" },
-        "totalPurchaseCost": { "type": "number", "description": "Total bulk purchase cost in Rupees" }
+        "id": { "type": "string", "maxLength": 128 },
+        "purchaseDate": { "type": "string", "format": "date", "maxLength": 32 },
+        "supplierName": { "type": "string", "maxLength": 160 },
+        "plantName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "variety": { "type": "string", "maxLength": 120 },
+        "plantSize": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "quantityPurchased": { "type": "integer" },
+        "costPerUnit": { "type": "number" },
+        "totalPurchaseCost": { "type": "number" },
+        "amountPaid": { "type": "number" },
+        "balancePayable": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["Paid", "Partial", "Unpaid"] },
+        "paymentMode": { "type": "string", "maxLength": 40 },
+        "paymentVerified": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
       },
-      "required": ["id", "purchaseDate", "supplierName", "plantName", "plantSize", "quantityPurchased", "costPerUnit", "totalPurchaseCost"]
+      "required": ["purchaseDate", "supplierName", "plantName", "plantSize", "quantityPurchased", "costPerUnit", "totalPurchaseCost"]
     },
     "SalesRecord": {
       "title": "SalesRecord",
       "description": "Represents a customer retail sales transaction record.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique sales record identifier" },
-        "invoiceNumber": { "type": "string", "description": "Auto-incrementing invoice number, e.g. DS-INV-2026-001" },
-        "saleDate": { "type": "string", "format": "date", "description": "Date of sale in YYYY-MM-DD" },
-        "customerName": { "type": "string", "description": "Recipient or buyer name" },
-        "plantName": { "type": "string", "description": "Name of the plant variety sold" },
-        "plantSize": { "type": "string", "description": "Size of the plant variety sold" },
-        "quantitySold": { "type": "integer", "description": "Quantity sold in units" },
-        "sellingPrice": { "type": "number", "description": "Unit selling price in Rupees" },
-        "totalSaleValue": { "type": "number", "description": "Total check-out value in Rupees" }
+        "id": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "saleDate": { "type": "string", "format": "date", "maxLength": 32 },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["active", "cancelled"] },
+        "subtotal": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "totalSaleValue": { "type": "number" },
+        "amountReceived": { "type": "number" },
+        "balanceDue": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["Paid", "Partial", "Unpaid"] },
+        "paymentMode": { "type": "string", "maxLength": 40 },
+        "paymentVerified": { "type": "boolean" },
+        "offlinePendingSync": { "type": "boolean" },
+        "cancelledAt": { "type": "string", "maxLength": 64 },
+        "cancelledBy": { "type": "string", "maxLength": 120 },
+        "cancellationReason": { "type": "string", "maxLength": 300 },
+        "stockRestored": { "type": "boolean" },
+        "items": { "type": "array" },
+        "plantName": { "type": "string", "maxLength": 160 },
+        "variety": { "type": "string", "maxLength": 120 },
+        "plantSize": { "type": "string", "maxLength": 80 },
+        "quantitySold": { "type": "integer" },
+        "sellingPrice": { "type": "number" },
+        "sellerName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
       },
-      "required": ["id", "invoiceNumber", "saleDate", "customerName", "plantName", "plantSize", "quantitySold", "sellingPrice", "totalSaleValue"]
+      "required": ["invoiceNumber", "saleDate", "customerName", "totalSaleValue"]
     },
     "NurseryUser": {
       "title": "NurseryUser",
-      "description": "Represents an authorized nursery team operator.",
+      "description": "Operator profile directory supporting salted SHA-256 PINs and preserved legacy PINs.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique operator user identifier" },
-        "username": { "type": "string", "description": "Operator display name" },
-        "role": { "type": "string", "description": "Assigned job role, e.g. Stalwart, Head - Manager, Assistant Manager" },
-        "pin": { "type": "string", "description": "Secure access PIN" },
-        "avatarColor": { "type": "string", "description": "Hex code of avatar styling color" }
+        "id": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "maxLength": 60 },
+        "canonicalRole": { "type": "string", "enum": ["Owner", "Manager", "Sales Staff", "Viewer"] },
+        "pin": { "type": "string", "maxLength": 16 },
+        "pinHash": { "type": "string", "maxLength": 128 },
+        "pinSalt": { "type": "string", "maxLength": 64 },
+        "email": { "type": "string", "maxLength": 160 },
+        "linkedAuthUid": { "type": "string", "maxLength": 128 },
+        "migrationStatus": { "type": "string", "enum": ["legacy_pin", "linked_pending_test", "verified_migrated"] },
+        "authTestedAt": { "type": "string", "maxLength": 64 },
+        "active": { "type": "boolean" },
+        "avatarColor": { "type": "string", "maxLength": 24 },
+        "avatarImage": { "type": "string", "maxLength": 980000 }
       },
-      "required": ["id", "username", "role", "pin", "avatarColor"]
+      "required": ["username", "role", "avatarColor"]
     },
     "ExpenseRecord": {
       "title": "ExpenseRecord",
       "description": "Represents a single business expense entry in the ledger.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique expense identifier" },
-        "date": { "type": "string", "format": "date", "description": "Date of the expense in YYYY-MM-DD" },
-        "category": { "type": "string", "description": "The expense line item category classification" },
-        "subcategory": { "type": "string", "description": "The optional secondary subcategory classification" },
-        "description": { "type": "string", "description": "The optional free-text description of the expense" },
-        "amount": { "type": "number", "description": "The amount spent in Rupees" },
-        "paymentMode": { "type": "string", "description": "Payment mode: Cash, UPI, Bank transfer, Other" },
-        "paidTo": { "type": "string", "description": "The payment recipient name" },
-        "createdAt": { "type": "string", "description": "Creation timestamp ISO" },
-        "updatedAt": { "type": "string", "description": "Last update timestamp ISO" }
+        "id": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "format": "date", "maxLength": 32 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "subcategory": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 500 },
+        "amount": { "type": "number" },
+        "paymentMode": { "type": "string", "maxLength": 40 },
+        "paidTo": { "type": "string", "maxLength": 160 },
+        "linkedPurchaseId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
       },
-      "required": ["id", "date", "category", "amount", "paymentMode"]
+      "required": ["date", "category", "amount", "paymentMode"]
     },
     "ExpenseCategory": {
       "title": "ExpenseCategory",
       "description": "Represents a persistable custom or default expense category classification.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique category identifier" },
-        "name": { "type": "string", "description": "Category list display name" }
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 }
       },
-      "required": ["id", "name"]
+      "required": ["name"]
     },
     "ExpenseSubcategory": {
       "title": "ExpenseSubcategory",
       "description": "Represents a subcategory belonging to a parent expense category.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique subcategory identifier" },
-        "categoryName": { "type": "string", "description": "The parent category name" },
-        "name": { "type": "string", "description": "The subcategory name" }
+        "id": { "type": "string", "maxLength": 128 },
+        "categoryName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 }
       },
-      "required": ["id", "categoryName", "name"]
+      "required": ["categoryName", "name"]
+    },
+    "StockAdjustment": {
+      "title": "StockAdjustment",
+      "description": "Append-only audit log of controlled botanical stock adjustments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "inventoryId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "plantName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "variety": { "type": "string", "maxLength": 120 },
+        "plantSize": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "adjustmentType": { "type": "string", "enum": ["Damaged", "Dead", "Missing", "Physical Correction", "Other"] },
+        "quantityChange": { "type": "integer" },
+        "previousStock": { "type": "integer" },
+        "newStock": { "type": "integer" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "date": { "type": "string", "format": "date", "maxLength": 32 },
+        "operatorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["inventoryId", "plantName", "plantSize", "adjustmentType", "quantityChange", "previousStock", "newStock", "reason", "date", "operatorName", "createdAt"]
+    },
+    "BrandingSettings": {
+      "title": "BrandingSettings",
+      "description": "System branding logo URL setting.",
+      "type": "object",
+      "properties": {
+        "logoUrl": { "type": "string", "maxLength": 980000 }
+      }
+    },
+    "InvoiceCounters": {
+      "title": "InvoiceCounters",
+      "description": "Monotonic per-year invoice sequence tracker.",
+      "type": "object",
+      "properties": {
+        "countersByYear": { "type": "object" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["countersByYear", "updatedAt"]
     }
   },
   "firestore": {
+    "/authUsers/{uid}": {
+      "schema": "#/entities/AuthUser",
+      "description": "Verified Firebase Auth UID role & status authority."
+    },
+    "/operatorInvites/{emailKey}": {
+      "schema": "#/entities/OperatorInvite",
+      "description": "Owner-issued authorization linking a verified Google email to an RBAC role."
+    },
     "/inventory/{itemId}": {
       "schema": "#/entities/InventoryItem",
       "description": "Live virtual plant store catalog database collection."
@@ -114,7 +241,7 @@
     },
     "/users/{userId}": {
       "schema": "#/entities/NurseryUser",
-      "description": "Registered operators with authorization rules."
+      "description": "Preserved operator directory profiles and migration tracking."
     },
     "/expenses/{expenseId}": {
       "schema": "#/entities/ExpenseRecord",
@@ -127,6 +254,22 @@
     "/expenseSubcategories/{subcategoryId}": {
       "schema": "#/entities/ExpenseSubcategory",
       "description": "Custom registered subcategories list keyed by parent category name."
+    },
+    "/stockAdjustments/{adjustmentId}": {
+      "schema": "#/entities/StockAdjustment",
+      "description": "Append-only audit log of controlled botanical stock adjustments."
+    },
+    "/settings/branding": {
+      "schema": "#/entities/BrandingSettings",
+      "description": "Nursery logo configuration document."
+    },
+    "/settings/invoiceCounters": {
+      "schema": "#/entities/InvoiceCounters",
+      "description": "Monotonic invoice sequence counters by year."
+    },
+    "/settings/ownerBootstrap": {
+      "schema": "#/entities/OwnerBootstrap",
+      "description": "Controlled one-time initial Owner bootstrap seal."
     }
   }
 }

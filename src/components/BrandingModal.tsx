@@ -1,9 +1,55 @@
 import React, { useState, useRef } from "react";
-import { NurseryUser } from "../types";
-import { X, Upload, Check, RefreshCw, AlertCircle, Image as ImageIcon, Trash2, Globe, Shield, RotateCcw, Sliders } from "lucide-react";
+import {
+  NurseryUser,
+  InventoryItem,
+  PurchaseRecord,
+  SalesRecord,
+  ExpenseRecord,
+  ExpenseCategory,
+  ExpenseSubcategory,
+  StockAdjustmentRecord,
+  InvoiceCounterState,
+  RolePermissions,
+  CanonicalRole,
+} from "../types";
+import {
+  X,
+  Upload,
+  Check,
+  RefreshCw,
+  AlertCircle,
+  Trash2,
+  Globe,
+  Shield,
+  RotateCcw,
+  Sliders,
+  Download,
+  UserPlus,
+  KeyRound,
+  ShieldCheck,
+} from "lucide-react";
 import { motion } from "motion/react";
-import { saveItem } from "../lib/firebase";
-import { useLanguage } from "../lib/LanguageContext";
+import { saveItem, updateOperatorAvatar } from "../lib/firebase";
+import {
+  CANONICAL_ROLES,
+  getRolePermissions,
+  isValidPinFormat,
+  resolveProfileRole,
+} from "../lib/authRbac";
+import { translateRole, useLanguage } from "../lib/LanguageContext";
+import {
+  CURRENT_SCHEMA_VERSION,
+  MigrationReport,
+  STORAGE_KEYS,
+} from "../lib/migration";
+import {
+  NurseryBackupBundle,
+  BackupValidationResult,
+  createBackupBundle,
+  downloadBackupJson,
+  validateBackupFile,
+  rollbackLastLocalRestore,
+} from "../lib/backup";
 import NeonPlantLogo from "./NeonPlantLogo";
 
 interface BrandingModalProps {
@@ -14,6 +60,39 @@ interface BrandingModalProps {
   appLogo: string;
   onResetData: () => void;
   isReadOnly: boolean;
+  permissions?: RolePermissions;
+  onCreateOperatorProfile?: (params: {
+    username: string;
+    role: CanonicalRole;
+    pin: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateOperatorProfile?: (params: {
+    userId: string;
+    role: CanonicalRole;
+    active: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onResetOperatorPin?: (params: {
+    userId: string;
+    newPin: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteOperatorProfile?: (userId: string) => Promise<{ ok: boolean; error?: string }>;
+  onChangeOwnPin?: (params: {
+    currentPin: string;
+    newPin: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateAvatar?: (user: NurseryUser, avatarImage: string | null) => Promise<{ ok: boolean; error?: string }>;
+  inventory?: InventoryItem[];
+  purchases?: PurchaseRecord[];
+  sales?: SalesRecord[];
+  expenses?: ExpenseRecord[];
+  stockAdjustments?: StockAdjustmentRecord[];
+  invoiceCounters?: InvoiceCounterState;
+  categories?: ExpenseCategory[];
+  subcategories?: ExpenseSubcategory[];
+  isDemoMode?: boolean;
+  onExitDemoSandbox?: () => void;
+  onRestoreLocalBackup?: (bundle: NurseryBackupBundle) => { success: boolean; error?: string };
+  migrationReport?: MigrationReport | null;
 }
 
 // Inline image resizing helper using HTML5 Canvas to produce optimized, lightweight compressed base64 string
@@ -91,21 +170,61 @@ export default function BrandingModal({
   appLogo,
   onResetData,
   isReadOnly,
+  permissions,
+  onCreateOperatorProfile,
+  onUpdateOperatorProfile,
+  onResetOperatorPin,
+  onDeleteOperatorProfile,
+  onChangeOwnPin,
+  onUpdateAvatar,
+  inventory = [],
+  purchases = [],
+  sales = [],
+  expenses = [],
+  stockAdjustments = [],
+  invoiceCounters,
+  categories = [],
+  subcategories = [],
+  isDemoMode = false,
+  onExitDemoSandbox,
+  onRestoreLocalBackup,
+  migrationReport,
 }: BrandingModalProps) {
   const { language, setLanguage, t } = useLanguage();
+  const effectivePermissions =
+    permissions ?? getRolePermissions(isReadOnly ? "Viewer" : "Owner");
+
   const [selectedUserForAvatar, setSelectedUserForAvatar] = useState<string>(currentUser.id);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [logoDragActive, setLogoDragActive] = useState(false);
   const [avatarDragActive, setAvatarDragActive] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
+  const [pendingBackupValidation, setPendingBackupValidation] = useState<BackupValidationResult | null>(null);
+
+  // Change own PIN state
+  const [ownCurrentPin, setOwnCurrentPin] = useState("");
+  const [ownNewPin, setOwnNewPin] = useState("");
+  const [ownConfirmPin, setOwnConfirmPin] = useState("");
+
+  // Owner operator profile & PIN management state
+  const [newOperatorName, setNewOperatorName] = useState("");
+  const [newOperatorRole, setNewOperatorRole] = useState<CanonicalRole>("Sales Staff");
+  const [newOperatorPin, setNewOperatorPin] = useState("");
+  const [resetPinTargetId, setResetPinTargetId] = useState<string | null>(null);
+  const [resetPinValue, setResetPinValue] = useState("");
+  const [accessBusy, setAccessBusy] = useState(false);
 
   const logoInputRef = useRef<HTMLInputElement>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
+  const backupFileInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
 
-  const targetUser = usersList.find((u) => u.id === selectedUserForAvatar) || currentUser;
+  const effectiveUsersList = usersList.length > 0 ? usersList : [currentUser];
+  const avatarSelectableUsers = effectivePermissions.manageUsers ? effectiveUsersList : [currentUser];
+  const targetUser =
+    avatarSelectableUsers.find((u) => u.id === selectedUserForAvatar) || currentUser;
 
   // File to Base64 handoff
   const processFile = (file: File): Promise<string> => {
@@ -201,13 +320,12 @@ export default function BrandingModal({
         throw new Error("This profile picture is too detailed and exceeds safe database limits. Please try a smaller photo.");
       }
 
-      // Save user details with new avatarImage to Firestore users collection
-      const updatedUser = {
-        ...targetUser,
-        avatarImage: optimizedBase64,
-      };
-
-      await saveItem("users", targetUser.id, updatedUser);
+      if (onUpdateAvatar) {
+        const res = await onUpdateAvatar(targetUser, optimizedBase64);
+        if (!res.ok) throw new Error(res.error || "Failed to update display picture.");
+      } else {
+        await updateOperatorAvatar(targetUser, optimizedBase64);
+      }
       showFeedback(`Display picture for "${targetUser.username}" updated successfully!`, "success");
     } catch (err) {
       console.error("Avatar upload error details: ", err);
@@ -225,12 +343,12 @@ export default function BrandingModal({
   const handleClearAvatar = async () => {
     try {
       setIsUploadingAvatar(true);
-      const updatedUser = {
-        ...targetUser,
-        avatarImage: null,
-      };
-      
-      await saveItem("users", targetUser.id, updatedUser);
+      if (onUpdateAvatar) {
+        const res = await onUpdateAvatar(targetUser, null);
+        if (!res.ok) throw new Error(res.error || "Could not remove display picture.");
+      } else {
+        await updateOperatorAvatar(targetUser, null);
+      }
       showFeedback(`Display picture for ${targetUser.username} removed.`, "success");
     } catch (err) {
       console.error(err);
@@ -277,6 +395,75 @@ export default function BrandingModal({
     }
   };
 
+  // Backup Export (8 collections/stores)
+  const handleDownloadBackup = () => {
+    try {
+      const bundle = createBackupBundle({
+        inventory,
+        purchases,
+        sales,
+        expenses,
+        stockAdjustments,
+        invoiceCounters,
+        expenseCategories: categories,
+        expenseSubcategories: subcategories,
+        users: effectiveUsersList,
+        appLogo,
+        language,
+        source: isDemoMode ? "demo" : "production",
+      });
+      const filename = downloadBackupJson(bundle);
+      showFeedback(
+        `Exported ${filename} (${bundle.counts.inventory} plants, ${bundle.counts.purchases} purchases, ${bundle.counts.sales} sales, ${bundle.counts.expenses} expenses).`,
+        "success"
+      );
+    } catch (err) {
+      showFeedback(
+        `Could not create backup export: ${err instanceof Error ? err.message : String(err)}`,
+        "error"
+      );
+    }
+  };
+
+  const handleBackupFileSelected = async (file: File) => {
+    try {
+      const text = await file.text();
+      const validation = validateBackupFile(text);
+      setPendingBackupValidation(validation);
+      if (!validation.valid) {
+        showFeedback(`Backup validation failed: ${validation.errors[0]}`, "error");
+      }
+    } catch (err) {
+      showFeedback(
+        `Could not read backup file: ${err instanceof Error ? err.message : String(err)}`,
+        "error"
+      );
+    }
+  };
+
+  const handleConfirmBackupRestore = () => {
+    if (!pendingBackupValidation?.valid || !pendingBackupValidation.bundle || !onRestoreLocalBackup) {
+      return;
+    }
+    const result = onRestoreLocalBackup(pendingBackupValidation.bundle);
+    if (result.success) {
+      setPendingBackupValidation(null);
+      showFeedback("Backup restored safely to local cache with pre-restore rollback point saved.", "success");
+    } else {
+      showFeedback(`Restore failed cleanly (original data retained): ${result.error}`, "error");
+    }
+  };
+
+  const handleUndoLocalRestore = () => {
+    const ok = rollbackLastLocalRestore();
+    if (ok) {
+      showFeedback("Rolled back LocalStorage to pre-restore snapshot. Refreshing state...", "success");
+      setTimeout(() => window.location.reload(), 600);
+    } else {
+      showFeedback("No pre-restore snapshot is available to roll back.", "error");
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-editorial-dark/60 backdrop-blur-xs select-none overflow-y-auto" id="profile-settings-modal-overlay">
       <motion.div
@@ -291,13 +478,16 @@ export default function BrandingModal({
           <div className="flex items-center gap-3">
             <Sliders className="w-6 h-6 text-editorial-primary shrink-0 animate-pulse" />
             <div>
-              <h3 className="text-xl font-serif font-bold text-editorial-dark">
-                {language === "en" ? "Profile & System Settings" : "ప్రొఫైల్ & సిస్టమ్ సెట్టింగులు"}
-              </h3>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-xl font-serif font-bold text-editorial-dark">
+                  {t("settingsModalTitle")}
+                </h3>
+                <span className="text-[9px] font-sans font-extrabold uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-editorial-primary/10 text-editorial-primary">
+                  {translateRole(effectivePermissions.role, language)}
+                </span>
+              </div>
               <p className="text-xs text-stone-550 font-serif italic mt-0.5">
-                {language === "en" 
-                  ? "Configure your personal language preferences, manage member pictures, and access backup settings." 
-                  : "మీ వ్యక్తిగత భాషా ప్రాధాన్యతలను కాన్ఫిగర్ చేయండి, సభ్యుల చిత్రాలను నిర్వహించండి మరియు బ్యాకప్ సెట్టింగ్‌లను యాక్సెస్ చేయండి."}
+                {t("settingsModalSubtitle")}
               </p>
             </div>
           </div>
@@ -347,9 +537,7 @@ export default function BrandingModal({
               </div>
               
               <p className="text-[11px] text-stone-500 font-serif italic mb-4 leading-relaxed">
-                {language === "en" 
-                  ? "Switch the entire workspace interface language instantly. This converts all titles, menus, forms, and buttons." 
-                  : "సిస్టమ్ మొత్తం ఇంటర్‌ఫేస్ భాషను తక్షణమే మార్చండి. ఇది అన్ని శీర్షికలు, మెనూలు, ఫారమ్‌లు మరియు బటన్‌లను మారుస్తుంది."}
+                {t("languageSwitchHelp")}
               </p>
 
               <div className="grid grid-cols-2 gap-2">
@@ -358,8 +546,8 @@ export default function BrandingModal({
                   type="button"
                   id="modal-lang-en-btn"
                   onClick={() => {
-                    setLanguage("en");
-                    showFeedback("Language changed to English successfully!", "success");
+                    setLanguage("en", currentUser.id);
+                    showFeedback(t("langChangedEn"), "success");
                   }}
                   className={`flex items-center justify-between p-3 rounded-xl border text-left transition-all cursor-pointer ${
                     language === "en"
@@ -379,8 +567,8 @@ export default function BrandingModal({
                   type="button"
                   id="modal-lang-te-btn"
                   onClick={() => {
-                    setLanguage("te");
-                    showFeedback("భాష విజయవంతంగా తెలుగులోకి మార్చబడింది!", "success");
+                    setLanguage("te", currentUser.id);
+                    showFeedback(t("langChangedTe"), "success");
                   }}
                   className={`flex items-center justify-between p-3 rounded-xl border text-left transition-all cursor-pointer ${
                     language === "te"
@@ -399,7 +587,7 @@ export default function BrandingModal({
               <div className="mt-4 pt-3 border-t border-stone-100 flex items-center justify-between text-[11px] font-serif italic text-stone-500">
                 <span>{t("currentLanguage")}:</span>
                 <span className="font-sans font-bold uppercase tracking-widest text-[#D4AF37] not-italic bg-editorial-primary/5 px-2.5 py-0.5 rounded-full">
-                  {language === "en" ? "English" : "తెలుగు (Telugu)"}
+                  {language === "en" ? t("langEnglishName") : t("langTeluguName")}
                 </span>
               </div>
             </div>
@@ -417,7 +605,7 @@ export default function BrandingModal({
                     Devakusuma Gardens
                   </span>
                   <span className="block text-[8px] font-mono tracking-widest text-white/40 uppercase">
-                    Simple Neon Sprout Active
+                    {t("simpleNeonSproutActive")}
                   </span>
                 </div>
                 <p className="text-[10px] text-white/60 font-serif italic leading-relaxed text-left border-t border-white/5 pt-3">
@@ -426,35 +614,168 @@ export default function BrandingModal({
               </div>
             </div>
 
-            {/* Security / System Reset Backup Controls */}
-            {!isReadOnly && (
-              <div className="bg-stone-50 border border-stone-200 rounded-2xl p-5 relative overflow-hidden">
-                <div className="flex items-center gap-2 mb-2 border-b border-stone-100 pb-1.5">
-                  <Shield className="w-4 h-4 text-stone-550 shrink-0" />
-                  <h4 className="text-xs font-sans uppercase tracking-widest font-extrabold text-stone-650">
-                    {language === "en" ? "System Maintenance & Backup" : "సిస్టమ్ మెయింటెనెన్స్ & బ్యాకప్"}
-                  </h4>
+            {/* Security / Backup & Isolated Demo Controls */}
+            {(effectivePermissions.exportBackup || effectivePermissions.restoreBackup) && (
+              <div className="bg-stone-50 border border-stone-200 rounded-2xl p-5 relative overflow-hidden space-y-3.5">
+                <div className="flex items-center justify-between gap-2 border-b border-stone-100 pb-1.5 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-stone-600 shrink-0" />
+                    <h4 className="text-xs font-sans uppercase tracking-widest font-extrabold text-stone-700">
+                      {t("systemMaintenanceBackup")}
+                    </h4>
+                  </div>
+                  <span className="text-[9px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    {t("schemaVersionLabel", { version: CURRENT_SCHEMA_VERSION })}
+                  </span>
                 </div>
-                
-                <p className="text-[11px] text-stone-550 font-serif italic mb-3.5 leading-relaxed">
-                  {language === "en"
-                    ? "As an authorized stalwart, you can restore original demonstration catalogs to clear all custom inputs."
-                    : "అధికారిక ఆపరేటర్గా, అన్ని అనుకూల ఇన్‌పుట్‌లను క్లియర్ చేయడానికి అసలు డెమో కాటలాగ్‌లను రీసెట్ చేయవచ్చు."}
+
+                {migrationReport && (
+                  <p className="text-[10px] font-mono text-stone-500 break-words">
+                    {t("backupSummaryCounts", {
+                      inv: inventory.length,
+                      pur: purchases.length,
+                      sal: sales.length,
+                      exp: expenses.length,
+                      cat: categories.length,
+                      sub: subcategories.length,
+                      usr: effectiveUsersList.length,
+                    })}
+                  </p>
+                )}
+
+                <p className="text-[11px] text-stone-500 font-serif italic leading-relaxed">
+                  {t("backupHelpNote")}
                 </p>
 
-                <button
-                  type="button"
-                  id="reset-db-btn-settings"
-                  onClick={() => {
-                    onClose();
-                    onResetData();
-                  }}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-red-650 hover:bg-red-750 text-white rounded-xl font-sans text-[10px] uppercase font-extrabold tracking-widest transition cursor-pointer shadow-xs"
-                  title="Restores original stock catalog for demo review"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>{t("resetDemo")}</span>
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  {effectivePermissions.exportBackup && (
+                    <button
+                      type="button"
+                      id="export-full-backup-btn"
+                      onClick={handleDownloadBackup}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-editorial-primary hover:bg-editorial-dark text-white rounded-xl font-sans text-[10px] uppercase font-extrabold tracking-widest transition cursor-pointer shadow-xs"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>{t("exportFullBackup")}</span>
+                    </button>
+                  )}
+
+                  {effectivePermissions.restoreBackup && onRestoreLocalBackup && (
+                    <>
+                      <input
+                        ref={backupFileInputRef}
+                        type="file"
+                        accept=".json,application/json"
+                        className="hidden"
+                        onChange={(e) => {
+                          if (e.target.files?.[0]) {
+                            handleBackupFileSelected(e.target.files[0]);
+                            e.target.value = "";
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        id="import-backup-btn"
+                        onClick={() => backupFileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-stone-100 text-stone-700 border border-stone-200 rounded-xl font-sans text-[10px] uppercase font-extrabold tracking-widest transition cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{t("validateRestoreJson")}</span>
+                      </button>
+                    </>
+                  )}
+
+                  {effectivePermissions.restoreBackup &&
+                    typeof window !== "undefined" &&
+                    localStorage.getItem(STORAGE_KEYS.preRestoreBackup) && (
+                      <button
+                        type="button"
+                        onClick={handleUndoLocalRestore}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl font-sans text-[10px] uppercase font-extrabold tracking-widest transition cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>{t("undoRestore")}</span>
+                      </button>
+                    )}
+
+                  {effectivePermissions.restoreBackup &&
+                    (isDemoMode && onExitDemoSandbox ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onExitDemoSandbox();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-sans text-[10px] uppercase font-extrabold tracking-widest transition cursor-pointer shadow-xs"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>{t("exitDemoSandbox")}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        id="reset-db-btn-settings"
+                        onClick={() => {
+                          onClose();
+                          onResetData();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-stone-700 hover:bg-stone-900 text-white rounded-xl font-sans text-[10px] uppercase font-extrabold tracking-widest transition cursor-pointer shadow-xs"
+                        title={t("sandboxModalLiveSafe")}
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>{t("resetDemo")}</span>
+                      </button>
+                    ))}
+                </div>
+
+                {pendingBackupValidation && (
+                  <div className="mt-2 p-3 rounded-xl border border-stone-200 bg-white space-y-2 text-[11px]">
+                    {pendingBackupValidation.valid && pendingBackupValidation.bundle ? (
+                      <>
+                        <p className="font-sans font-bold text-editorial-dark">
+                          {t("backupValidatedTitle", { date: pendingBackupValidation.bundle.exportedAt.slice(0, 10) })}
+                        </p>
+                        <p className="text-[10px] font-mono text-stone-600">
+                          {pendingBackupValidation.bundle.counts.inventory} inv &bull;{" "}
+                          {pendingBackupValidation.bundle.counts.purchases} pur &bull;{" "}
+                          {pendingBackupValidation.bundle.counts.sales} sal &bull;{" "}
+                          {pendingBackupValidation.bundle.counts.expenses} exp
+                        </p>
+                        {pendingBackupValidation.warnings.map((w, idx) => (
+                          <p key={idx} className="text-[10px] text-amber-700 font-sans">
+                            {w}
+                          </p>
+                        ))}
+                        <div className="flex gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={handleConfirmBackupRestore}
+                            className="px-3 py-1.5 rounded-lg bg-editorial-primary text-white text-[10px] font-sans font-bold uppercase tracking-wider cursor-pointer"
+                          >
+                            {t("applySafeLocalRestore")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPendingBackupValidation(null)}
+                            className="px-3 py-1.5 rounded-lg border border-stone-200 text-stone-600 text-[10px] font-sans font-bold uppercase tracking-wider cursor-pointer"
+                          >
+                            {t("cancel")}
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <p className="font-sans font-bold text-red-700">{t("backupValidationFailed")}</p>
+                        {pendingBackupValidation.errors.map((errMsg, idx) => (
+                          <p key={idx} className="text-[10px] text-red-600 font-mono">
+                            {errMsg}
+                          </p>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -466,9 +787,7 @@ export default function BrandingModal({
                 {t("memberDisplayPictures")}
               </span>
               <p className="text-[11px] text-stone-400 mt-0.5 leading-tight">
-                {language === "en"
-                  ? "Select an operator account to assign, edit, or upload a real photo portrait."
-                  : "నిజమైన ఫోటో పోర్ట్రెయిట్‌ను కేటాయించడానికి లేదా అప్‌లోడ్ చేయడానికి ఒక ఆపరేటర్ ఖాతాను ఎంచుకోండి."}
+                {t("memberPicturesSubtitle")}
               </p>
             </div>
 
@@ -478,13 +797,14 @@ export default function BrandingModal({
                 {t("selectOperatorAccount")}
               </label>
               <select
-                className="w-full p-2.5 text-xs font-sans font-semibold rounded-xl border border-stone-200 bg-stone-50 focus:outline-none focus:border-editorial-primary transition"
-                value={selectedUserForAvatar}
+                className="w-full p-2.5 text-xs font-sans font-semibold rounded-xl border border-stone-200 bg-stone-50 focus:outline-none focus:border-editorial-primary transition disabled:opacity-75"
+                value={targetUser.id}
+                disabled={!effectivePermissions.manageUsers}
                 onChange={(e) => setSelectedUserForAvatar(e.target.value)}
               >
-                {usersList.map((user) => (
+                {avatarSelectableUsers.map((user) => (
                   <option key={user.id} value={user.id}>
-                    {user.username} ({user.role})
+                    {user.username} ({translateRole(user.canonicalRole || user.role, language)})
                   </option>
                 ))}
               </select>
@@ -512,7 +832,7 @@ export default function BrandingModal({
                   {targetUser.username}
                 </span>
                 <span className="block text-[9px] uppercase tracking-wider text-stone-400 mt-0.5">
-                  {targetUser.role}
+                  {translateRole(targetUser.canonicalRole || targetUser.role, language)}
                 </span>
               </div>
             </div>
@@ -562,9 +882,404 @@ export default function BrandingModal({
                 <span>{t("clearPortrait")}</span>
               </button>
             )}
+
+            {/* Change Own Security PIN */}
+            {onChangeOwnPin && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!isValidPinFormat(ownNewPin)) {
+                    showFeedback(t("errPinFormat"), "error");
+                    return;
+                  }
+                  if (ownNewPin.trim() !== ownConfirmPin.trim()) {
+                    showFeedback(t("errPinMismatch"), "error");
+                    return;
+                  }
+                  setAccessBusy(true);
+                  const res = await onChangeOwnPin({
+                    currentPin: ownCurrentPin.trim(),
+                    newPin: ownNewPin.trim(),
+                  });
+                  setAccessBusy(false);
+                  if (res.ok) {
+                    setOwnCurrentPin("");
+                    setOwnNewPin("");
+                    setOwnConfirmPin("");
+                    showFeedback(t("msgPinUpdated"), "success");
+                  } else {
+                    showFeedback(res.error || t("errCurrentPinWrong"), "error");
+                  }
+                }}
+                className="bg-stone-50 border border-stone-200 rounded-2xl p-4 space-y-3"
+              >
+                <div className="flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-editorial-primary shrink-0" />
+                  <span className="text-xs font-sans font-extrabold uppercase tracking-wider text-editorial-dark">
+                    {t("changeMyPinTitle")}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    required
+                    value={ownCurrentPin}
+                    onChange={(e) => setOwnCurrentPin(e.target.value.replace(/\D/g, ""))}
+                    placeholder={t("currentPinLabel")}
+                    className="p-2 text-xs font-mono rounded-xl border border-stone-200 bg-white"
+                  />
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    required
+                    value={ownNewPin}
+                    onChange={(e) => setOwnNewPin(e.target.value.replace(/\D/g, ""))}
+                    placeholder={t("newPinLabel")}
+                    className="p-2 text-xs font-mono rounded-xl border border-stone-200 bg-white"
+                  />
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    required
+                    value={ownConfirmPin}
+                    onChange={(e) => setOwnConfirmPin(e.target.value.replace(/\D/g, ""))}
+                    placeholder={t("confirmPinLabel")}
+                    className="p-2 text-xs font-mono rounded-xl border border-stone-200 bg-white"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={accessBusy}
+                    className="px-3.5 py-2 rounded-xl bg-editorial-primary hover:bg-editorial-dark text-white text-[10px] font-sans font-bold uppercase tracking-wider cursor-pointer"
+                  >
+                    {accessBusy ? t("savingDots") : t("updateMyPinBtn")}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
 
         </div>
+
+        {/* OWNER ONLY: Operator Profiles, Roles & PIN Management */}
+        {effectivePermissions.manageUsers && (
+          <div className="mt-8 pt-6 border-t border-stone-200 space-y-6" id="owner-access-management">
+            <div className="flex items-center gap-2.5">
+              <ShieldCheck className="w-5 h-5 text-editorial-primary shrink-0" />
+              <div>
+                <h4 className="text-sm font-sans uppercase tracking-widest font-extrabold text-editorial-dark">
+                  {t("ownerAccessTitle")}
+                </h4>
+                <p className="text-[11px] font-serif italic text-stone-500">
+                  {t("ownerAccessSubtitle")}
+                </p>
+              </div>
+            </div>
+
+            {/* Add New Operator Profile Form */}
+            {onCreateOperatorProfile && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newOperatorName.trim()) {
+                    showFeedback(t("operatorNameLabel"), "error");
+                    return;
+                  }
+                  if (!isValidPinFormat(newOperatorPin)) {
+                    showFeedback(t("errPinFormat"), "error");
+                    return;
+                  }
+                  setAccessBusy(true);
+                  const res = await onCreateOperatorProfile({
+                    username: newOperatorName.trim(),
+                    role: newOperatorRole,
+                    pin: newOperatorPin.trim(),
+                  });
+                  setAccessBusy(false);
+                  if (res.ok) {
+                    setNewOperatorName("");
+                    setNewOperatorPin("");
+                    showFeedback(t("msgProfileCreated"), "success");
+                  } else {
+                    showFeedback(res.error || t("addOperatorBtn"), "error");
+                  }
+                }}
+                className="bg-stone-50/70 border border-stone-200 rounded-2xl p-4 space-y-3"
+              >
+                <div className="flex items-center gap-2 text-xs font-sans font-extrabold uppercase tracking-wider text-editorial-primary">
+                  <UserPlus className="w-4 h-4" />
+                  <span>{t("addNewOperatorTitle")}</span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-sans font-bold uppercase text-stone-500 mb-1">
+                      {t("operatorNameLabel")}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={newOperatorName}
+                      onChange={(e) => setNewOperatorName(e.target.value)}
+                      placeholder={t("operatorNamePlaceholder")}
+                      className="w-full p-2 text-xs rounded-xl border border-stone-200 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-sans font-bold uppercase text-stone-500 mb-1">
+                      {t("canonicalRoleLabel")}
+                    </label>
+                    <select
+                      value={newOperatorRole}
+                      onChange={(e) => setNewOperatorRole(e.target.value as CanonicalRole)}
+                      className="w-full p-2 text-xs rounded-xl border border-stone-200 bg-white font-semibold"
+                    >
+                      {CANONICAL_ROLES.map((r) => (
+                        <option key={r} value={r}>
+                          {translateRole(r, language)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-sans font-bold uppercase text-stone-500 mb-1">
+                      {t("operatorPinLabel")}
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={8}
+                      required
+                      value={newOperatorPin}
+                      onChange={(e) => setNewOperatorPin(e.target.value.replace(/\D/g, ""))}
+                      placeholder={t("pinPlaceholder")}
+                      className="w-full p-2 text-xs font-mono rounded-xl border border-stone-200 bg-white"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[10px] font-serif italic text-stone-500">
+                    {t("salesStaffRoleHint")}
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={accessBusy}
+                    className="px-4 py-2 rounded-xl bg-editorial-primary hover:bg-editorial-dark text-white text-[10px] font-sans font-bold uppercase tracking-widest cursor-pointer"
+                  >
+                    {accessBusy ? t("savingDots") : t("addOperatorBtn")}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Operator Profiles Table */}
+            {effectiveUsersList.length > 0 && (
+              <div className="space-y-2">
+                <h5 className="text-[10px] font-sans font-extrabold uppercase tracking-widest text-stone-500">
+                  {t("operatorProfilesListTitle", { count: effectiveUsersList.length })}
+                </h5>
+                <div className="border border-stone-200 rounded-2xl overflow-x-auto">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="bg-stone-50 text-[9px] font-sans uppercase tracking-wider text-stone-500 border-b border-stone-200">
+                      <tr>
+                        <th className="py-2 px-3">{t("thOperator")}</th>
+                        <th className="py-2 px-3">{t("thRole")}</th>
+                        <th className="py-2 px-3">{t("thPinStatus")}</th>
+                        <th className="py-2 px-3 text-right">{t("thAction")}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-100">
+                      {effectiveUsersList.map((u) => {
+                        const isSelf = u.id === currentUser.id;
+                        const resolvedRole = resolveProfileRole(u) ?? "Viewer";
+                        const hasPin = Boolean((u.pinHash && u.pinSalt) || u.pin);
+                        const isActive = u.active !== false;
+                        return (
+                          <tr key={u.id} className="hover:bg-stone-50/50">
+                            <td className="py-2.5 px-3 font-sans font-bold text-editorial-dark">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className="w-6 h-6 rounded-full flex items-center justify-center text-white text-[9px] font-bold shrink-0 overflow-hidden"
+                                  style={{ backgroundColor: u.avatarImage ? undefined : u.avatarColor || "#5A5A40" }}
+                                >
+                                  {u.avatarImage ? (
+                                    <img src={u.avatarImage} alt={u.username} className="w-full h-full object-cover" />
+                                  ) : (
+                                    u.username.slice(0, 2).toUpperCase()
+                                  )}
+                                </span>
+                                <span>
+                                  {u.username} {isSelf && t("youTag")}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              {onUpdateOperatorProfile ? (
+                                <select
+                                  disabled={isSelf || accessBusy}
+                                  value={resolvedRole}
+                                  onChange={async (e) => {
+                                    const nextRole = e.target.value as CanonicalRole;
+                                    setAccessBusy(true);
+                                    const res = await onUpdateOperatorProfile({
+                                      userId: u.id,
+                                      role: nextRole,
+                                      active: isActive,
+                                    });
+                                    setAccessBusy(false);
+                                    showFeedback(
+                                      res.ok ? t("msgProfileUpdated") : res.error || "Failed",
+                                      res.ok ? "success" : "error"
+                                    );
+                                  }}
+                                  className="p-1 text-[10px] font-sans font-bold rounded-lg border border-stone-200 bg-white disabled:opacity-60"
+                                >
+                                  {CANONICAL_ROLES.map((r) => (
+                                    <option key={r} value={r}>
+                                      {translateRole(r, language)}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className="font-mono text-[10px] text-stone-600">
+                                  {translateRole(resolvedRole, language)}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-[10px]">
+                              {hasPin ? (
+                                <span className="text-emerald-700 font-semibold">{t("pinProtectedLabel")}</span>
+                              ) : (
+                                <span className="text-amber-700 font-semibold">{t("pinUnsetLabel")}</span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right">
+                              <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                {resetPinTargetId === u.id && onResetOperatorPin ? (
+                                  <div className="inline-flex items-center gap-1">
+                                    <input
+                                      type="password"
+                                      inputMode="numeric"
+                                      maxLength={8}
+                                      value={resetPinValue}
+                                      onChange={(e) => setResetPinValue(e.target.value.replace(/\D/g, ""))}
+                                      placeholder={t("newPinPromptPlaceholder")}
+                                      className="w-28 p-1 text-[10px] font-mono rounded-lg border border-stone-300 bg-white"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={accessBusy}
+                                      onClick={async () => {
+                                        if (!isValidPinFormat(resetPinValue)) {
+                                          showFeedback(t("errPinFormat"), "error");
+                                          return;
+                                        }
+                                        setAccessBusy(true);
+                                        const res = await onResetOperatorPin({
+                                          userId: u.id,
+                                          newPin: resetPinValue.trim(),
+                                        });
+                                        setAccessBusy(false);
+                                        if (res.ok) {
+                                          setResetPinTargetId(null);
+                                          setResetPinValue("");
+                                          showFeedback(t("msgPinUpdated"), "success");
+                                        } else {
+                                          showFeedback(res.error || "Failed", "error");
+                                        }
+                                      }}
+                                      className="px-2 py-1 rounded-lg bg-editorial-primary text-white text-[9px] font-bold uppercase cursor-pointer"
+                                    >
+                                      {t("savePinBtn")}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setResetPinTargetId(null);
+                                        setResetPinValue("");
+                                      }}
+                                      className="px-1.5 py-1 rounded-lg border border-stone-200 text-stone-500 text-[9px] cursor-pointer"
+                                    >
+                                      {t("cancel")}
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <>
+                                    {onResetOperatorPin && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setResetPinTargetId(u.id);
+                                          setResetPinValue("");
+                                        }}
+                                        className="px-2 py-1 rounded-lg border border-editorial-primary/30 text-editorial-primary text-[9px] font-sans font-bold uppercase hover:bg-editorial-primary/5 cursor-pointer"
+                                      >
+                                        {t("resetPinBtn")}
+                                      </button>
+                                    )}
+                                    {onUpdateOperatorProfile && (
+                                      <button
+                                        type="button"
+                                        disabled={isSelf || accessBusy}
+                                        onClick={async () => {
+                                          setAccessBusy(true);
+                                          const res = await onUpdateOperatorProfile({
+                                            userId: u.id,
+                                            role: resolvedRole,
+                                            active: !isActive,
+                                          });
+                                          setAccessBusy(false);
+                                          showFeedback(
+                                            res.ok ? t("msgProfileUpdated") : res.error || "Failed",
+                                            res.ok ? "success" : "error"
+                                          );
+                                        }}
+                                        className={`px-2 py-1 rounded-lg text-[9px] font-sans font-bold uppercase cursor-pointer disabled:opacity-50 ${
+                                          isActive
+                                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                            : "bg-red-50 text-red-700 border border-red-200"
+                                        }`}
+                                      >
+                                        {isActive ? t("activeLabel") : t("disabledLabel")}
+                                      </button>
+                                    )}
+                                    {onDeleteOperatorProfile && !isSelf && (
+                                      <button
+                                        type="button"
+                                        disabled={accessBusy}
+                                        onClick={async () => {
+                                          setAccessBusy(true);
+                                          const res = await onDeleteOperatorProfile(u.id);
+                                          setAccessBusy(false);
+                                          showFeedback(
+                                            res.ok ? t("msgProfileDeleted") : res.error || "Failed",
+                                            res.ok ? "success" : "error"
+                                          );
+                                        }}
+                                        className="p-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer"
+                                        title={t("delete")}
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Modal controls */}
         <div className="border-t border-stone-100 pt-5 mt-6 flex justify-end">
