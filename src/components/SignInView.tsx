@@ -240,7 +240,7 @@ export default function SignInView({
   return (
     <div
       id="profile-pin-signin-screen"
-      className="min-h-screen bg-editorial-bg flex flex-col p-4 sm:p-6 font-sans selection:bg-emerald-200/60 selection:text-emerald-950 relative overflow-hidden"
+      className="min-h-dvh bg-editorial-bg flex flex-col px-4 sm:p-6 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] font-sans selection:bg-emerald-200/60 selection:text-emerald-950 relative overflow-hidden"
     >
       {/* Ambient botanical background */}
       <div className="fixed inset-0 botanical-dot-grid opacity-40 pointer-events-none" />
@@ -268,7 +268,7 @@ export default function SignInView({
           onClick={onChangeLanguage}
           whileHover={{ scale: 1.03 }}
           whileTap={{ scale: 0.95 }}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/85 backdrop-blur-md border border-emerald-950/10 text-emerald-900 hover:border-emerald-400 hover:bg-white text-xs font-sans font-semibold transition-colors cursor-pointer shadow-xs"
+          className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/85 backdrop-blur-md border border-emerald-950/10 text-emerald-900 hover:border-emerald-400 hover:bg-white text-xs font-sans font-semibold transition-colors cursor-pointer shadow-xs"
         >
           <Globe className="w-3.5 h-3.5 text-emerald-600" />
           <span>{t("changeLanguageBtn")}</span>
@@ -565,7 +565,7 @@ export default function SignInView({
                     type="button"
                     onClick={() => setShowPin((v) => !v)}
                     aria-label={showPin ? "Hide PIN" : "Show PIN"}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 z-10 p-1.5 rounded-lg text-stone-500 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 z-10 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-stone-500 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
                   >
                     {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>

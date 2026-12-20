@@ -1998,8 +1998,8 @@ export default function ExpensesView({
         )}
 
         {/* Grid-based list or spreadsheet view of the database ledger lines */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-editorial-dark" id="expenses-table">
+        <div className="overflow-x-auto touch-scroll">
+          <table className="w-full min-w-[720px] text-left border-collapse text-editorial-dark" id="expenses-table">
             <thead>
               <tr className="border-b border-editorial-primary/10 bg-stone-50/40 text-[10px] font-sans font-bold uppercase tracking-wider text-editorial-primary/70">
                 <th className="py-4 px-6">{t("thExpenseDate")}</th>
@@ -2174,8 +2174,8 @@ export default function ExpensesView({
 
       {/* 5. MODAL WINDOW: EDIT RECORD FORM */}
       {editingExpense && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-editorial-dark/60 backdrop-blur-xs select-none overflow-y-auto">
-          <div className="w-full max-w-lg bg-white border border-editorial-primary/15 rounded-3xl p-6 md:p-8 shadow-xl text-editorial-dark my-8">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-editorial-dark/60 backdrop-blur-xs select-none">
+          <div className="w-full max-w-lg max-h-[92dvh] overflow-y-auto touch-scroll bg-white border border-editorial-primary/15 rounded-t-3xl sm:rounded-3xl p-5 sm:p-8 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:pb-8 shadow-xl text-editorial-dark">
             
             <div className="flex justify-between items-center border-b border-stone-100 pb-3 mb-5">
               <div className="flex items-center gap-2">

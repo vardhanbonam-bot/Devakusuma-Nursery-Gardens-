@@ -51,6 +51,7 @@ import {
   rollbackLastLocalRestore,
 } from "../lib/backup";
 import NeonPlantLogo from "./NeonPlantLogo";
+import { PWAInstallButton } from "./MobilePwaWidgets";
 
 interface BrandingModalProps {
   isOpen: boolean;
@@ -465,28 +466,29 @@ export default function BrandingModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-editorial-dark/60 backdrop-blur-xs select-none overflow-y-auto" id="profile-settings-modal-overlay">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-editorial-dark/60 backdrop-blur-xs select-none" id="profile-settings-modal-overlay">
       <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 15 }}
+        initial={{ opacity: 0, scale: 0.96, y: 24 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.95, y: 15 }}
-        className="w-full max-w-4xl bg-white border border-editorial-primary/15 rounded-3xl p-6 md:p-8 shadow-2xl relative my-8"
+        exit={{ opacity: 0, scale: 0.96, y: 20 }}
+        className="w-full max-w-4xl max-h-[92dvh] flex flex-col bg-white border border-editorial-primary/15 rounded-t-3xl sm:rounded-3xl shadow-2xl relative overflow-hidden"
         id="profile-settings-modal-card"
       >
-        {/* Header bar */}
-        <div className="flex items-center justify-between border-b border-stone-100 pb-4 mb-6">
-          <div className="flex items-center gap-3">
-            <Sliders className="w-6 h-6 text-editorial-primary shrink-0 animate-pulse" />
-            <div>
+        <div className="w-10 h-1.5 rounded-full bg-stone-200 mx-auto mt-2.5 shrink-0 sm:hidden" />
+        {/* Header bar (sticky so mobile users can always close easily) */}
+        <div className="flex items-center justify-between border-b border-stone-100 px-5 sm:px-8 py-4 shrink-0 bg-white">
+          <div className="flex items-center gap-3 min-w-0">
+            <Sliders className="w-5 h-5 sm:w-6 sm:h-6 text-editorial-primary shrink-0" />
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-xl font-serif font-bold text-editorial-dark">
+                <h3 className="text-lg sm:text-xl font-serif font-bold text-editorial-dark truncate">
                   {t("settingsModalTitle")}
                 </h3>
-                <span className="text-[9px] font-sans font-extrabold uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-editorial-primary/10 text-editorial-primary">
+                <span className="text-[10px] font-sans font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-editorial-primary/10 text-editorial-primary shrink-0">
                   {translateRole(effectivePermissions.role, language)}
                 </span>
               </div>
-              <p className="text-xs text-stone-550 font-serif italic mt-0.5">
+              <p className="text-xs text-stone-500 font-serif italic mt-0.5 truncate">
                 {t("settingsModalSubtitle")}
               </p>
             </div>
@@ -494,12 +496,15 @@ export default function BrandingModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full hover:bg-stone-100 text-stone-400 hover:text-stone-700 transition cursor-pointer"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full hover:bg-stone-100 text-stone-500 hover:text-stone-800 transition cursor-pointer shrink-0"
             id="close-profile-settings-btn"
+            aria-label={t("close")}
           >
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        <div className="flex-1 overflow-y-auto touch-scroll p-5 sm:p-8 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
 
         {/* Global Feedback Banner */}
         {feedbackMessage && (
@@ -589,6 +594,11 @@ export default function BrandingModal({
                 <span className="font-sans font-bold uppercase tracking-widest text-[#D4AF37] not-italic bg-editorial-primary/5 px-2.5 py-0.5 rounded-full">
                   {language === "en" ? t("langEnglishName") : t("langTeluguName")}
                 </span>
+              </div>
+
+              {/* In-app PWA Home-Screen Install Prompt (auto-hides when installed) */}
+              <div className="mt-4 pt-3 border-t border-stone-100 space-y-2 empty:hidden">
+                <PWAInstallButton />
               </div>
             </div>
 
@@ -1082,8 +1092,8 @@ export default function BrandingModal({
                 <h5 className="text-[10px] font-sans font-extrabold uppercase tracking-widest text-stone-500">
                   {t("operatorProfilesListTitle", { count: effectiveUsersList.length })}
                 </h5>
-                <div className="border border-stone-200 rounded-2xl overflow-x-auto">
-                  <table className="w-full text-left text-[11px]">
+                <div className="border border-stone-200 rounded-2xl overflow-x-auto touch-scroll">
+                  <table className="w-full min-w-[540px] text-left text-xs">
                     <thead className="bg-stone-50 text-[9px] font-sans uppercase tracking-wider text-stone-500 border-b border-stone-200">
                       <tr>
                         <th className="py-2 px-3">{t("thOperator")}</th>
@@ -1286,10 +1296,11 @@ export default function BrandingModal({
           <button
             type="button"
             onClick={onClose}
-            className="px-6 py-2.5 bg-editorial-primary text-white hover:bg-editorial-dark rounded-xl font-sans text-xs uppercase font-extrabold tracking-widest transition cursor-pointer shadow-xs"
+            className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 bg-editorial-primary text-white hover:bg-editorial-dark rounded-xl font-sans text-xs uppercase font-extrabold tracking-widest transition cursor-pointer shadow-xs"
           >
             {t("finishedEditing")}
           </button>
+        </div>
         </div>
       </motion.div>
     </div>

@@ -95,6 +95,7 @@ import SignInView from "./components/SignInView";
 import LanguageSelectionView from "./components/LanguageSelectionView";
 import BrandingModal from "./components/BrandingModal";
 import NeonPlantLogo from "./components/NeonPlantLogo";
+import { OfflineIndicator } from "./components/MobilePwaWidgets";
 
 // Icons
 import { Sprout, LayoutDashboard, Trees, ShoppingCart, ShoppingBag, Leaf, LogOut, User, AlertTriangle, Landmark } from "lucide-react";
@@ -1881,7 +1882,7 @@ export default function App() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -12, scale: 0.994 }}
             transition={SCREEN_TRANSITION}
-            className="min-h-screen"
+            className="min-h-dvh"
           >
             <LanguageSelectionView
               initialLanguage={getGlobalSavedLanguage()}
@@ -1899,7 +1900,7 @@ export default function App() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -12, scale: 0.994 }}
             transition={SCREEN_TRANSITION}
-            className="min-h-screen"
+            className="min-h-dvh"
           >
             <SignInView
               profiles={usersList}
@@ -1919,19 +1920,20 @@ export default function App() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             transition={SCREEN_TRANSITION}
-            className="min-h-screen bg-editorial-bg text-editorial-text flex flex-col font-serif overflow-x-clip"
+            className="min-h-dvh bg-editorial-bg text-editorial-text flex flex-col font-serif overflow-x-clip"
             id="devakusuma-root"
           >
-      {/* Editorial Navigation Toolbar */}
-      <nav className="h-16 md:h-20 px-4 md:px-6 lg:px-10 border-b border-editorial-primary/20 flex items-center justify-between bg-white/60 backdrop-blur-md sticky top-0 z-20 shrink-0 gap-2">
-        <div className="flex items-center gap-2.5 md:gap-3 min-w-0">
+      {/* Editorial Navigation Toolbar — Compact 56px + Safe Area on Mobile */}
+      <nav className="pt-safe px-safe border-b border-editorial-primary/20 bg-white/80 backdrop-blur-md sticky top-0 z-20 shrink-0">
+        <div className="h-14 md:h-20 px-3 sm:px-4 md:px-6 lg:px-10 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 md:gap-3 min-w-0">
           {canEditBranding ? (
             <div 
               className="relative group cursor-pointer shrink-0" 
               onClick={() => setShowBrandingModal(true)}
               title={t("clickEditPicturesTitle")}
             >
-              <NeonPlantLogo className="w-10 h-10 md:w-14 md:h-14 transition-all group-hover:scale-105 group-hover:brightness-95" />
+              <NeonPlantLogo className="w-9 h-9 md:w-14 md:h-14 transition-all group-hover:scale-105 group-hover:brightness-95" />
               <div className="absolute -bottom-1 -right-1 bg-editorial-primary text-white p-1 rounded-full shadow-xs opacity-80 group-hover:opacity-100 transition-opacity">
                 <svg xmlns="http://www.w3.org/2000/svg" className="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
@@ -2027,28 +2029,36 @@ export default function App() {
            </div>
          </div>
  
-         {/* Mobile logout/user indicator */}
-         <div className="flex md:hidden items-center gap-2 shrink-0">
-           <div 
-             className="w-7 h-7 rounded-full flex items-center justify-center text-white text-[10px] font-bold font-sans shadow-xs shrink-0 select-none overflow-hidden cursor-pointer ring-1 ring-editorial-primary/10 hover:ring-2 hover:ring-editorial-primary/40 transition-all"
-             style={{ backgroundColor: currentUser.avatarImage ? undefined : currentUser.avatarColor }}
+         {/* Mobile logout/user indicator — >= 40px accessible touch targets */}
+         <div className="flex md:hidden items-center gap-1 shrink-0">
+           <button
+             type="button"
+             className="min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition"
              title={`${currentUser.username} - ${t("profileAndSettings")}`}
+             aria-label={t("profileAndSettings")}
              onClick={() => setShowBrandingModal(true)}
            >
-             {currentUser.avatarImage ? (
-               <img src={currentUser.avatarImage} alt={currentUser.username} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-             ) : (
-               currentUser.username.slice(0, 2).toUpperCase()
-             )}
-           </div>
+             <span
+               className="w-8 h-8 rounded-full flex items-center justify-center text-white text-[11px] font-bold font-sans shadow-xs shrink-0 select-none overflow-hidden ring-1 ring-editorial-primary/20"
+               style={{ backgroundColor: currentUser.avatarImage ? undefined : currentUser.avatarColor }}
+             >
+               {currentUser.avatarImage ? (
+                 <img src={currentUser.avatarImage} alt={currentUser.username} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+               ) : (
+                 currentUser.username.slice(0, 2).toUpperCase()
+               )}
+             </span>
+           </button>
           <button
             type="button"
             onClick={handleSignOut}
-            className="p-1.5 rounded-lg border border-editorial-primary/15 hover:bg-red-50 text-editorial-primary/80 hover:text-red-700 transition cursor-pointer"
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl border border-editorial-primary/15 bg-white/70 active:bg-red-50 text-editorial-primary/80 active:text-red-700 transition cursor-pointer"
             title={t("switchOperator")}
+            aria-label={t("switchOperator")}
           >
-            <LogOut className="w-3.5 h-3.5" />
+            <LogOut className="w-4 h-4" />
           </button>
+        </div>
         </div>
       </nav>
 
@@ -2091,7 +2101,7 @@ export default function App() {
       )}
 
       {/* Main Container Section — Directional GPU-Composited Tab Transitions */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 pb-28 md:p-10 overflow-x-clip">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 pt-3 sm:p-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:p-10 md:pb-10 overflow-x-clip">
         <AnimatePresence mode="wait" initial={false} custom={tabDirection}>
           <motion.div
             key={activeTab}
@@ -2182,7 +2192,7 @@ export default function App() {
       </main>
 
       {/* Editorial Footer */}
-      <footer className="py-8 px-6 md:px-10 flex flex-col md:flex-row items-center justify-between border-t border-editorial-primary/10 bg-white/20 mt-12 shrink-0 gap-4 mb-20 md:mb-0">
+      <footer className="py-6 px-4 md:py-8 md:px-10 flex flex-col md:flex-row items-center justify-between border-t border-editorial-primary/10 bg-white/20 mt-8 md:mt-12 shrink-0 gap-4 mb-[calc(4.5rem+env(safe-area-inset-bottom))] md:mb-0">
         <div className="flex flex-col items-center md:items-start gap-1">
           <div className="flex items-center gap-2 text-xs md:text-sm uppercase tracking-[0.2em] font-sans font-extrabold text-editorial-primary/95">
             <Leaf className="w-4 h-4 text-editorial-primary font-bold fill-editorial-accent/15" />
@@ -2208,13 +2218,14 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Dynamic Navigation Tabs menu in Editorial Style - Sticky / Permanent Bottom Bar on Mobile */}
+      {/* Dynamic Navigation Tabs menu in Editorial Style - Sticky / Permanent Bottom Bar on Mobile with Safe Area */}
       <div 
         id="mobile-bottom-tabs" 
         role="tablist"
         aria-label="Workspace Sections"
-        className="fixed bottom-0 left-0 right-0 md:hidden bg-white/95 backdrop-blur-md border-t border-editorial-primary/15 flex items-stretch justify-around px-1 z-40 shadow-[0_-4px_12px_rgba(0,0,0,0.08)] h-16 shrink-0"
+        className="fixed bottom-0 left-0 right-0 md:hidden bg-white/95 backdrop-blur-md border-t border-editorial-primary/15 px-1 pb-safe z-40 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] shrink-0"
       >
+        <div className="flex items-stretch justify-around h-[60px]">
         {NAV_TABS.map((tab) => {
           const isActive = activeTab === tab.id;
           const IconComponent = tab.Icon;
@@ -2264,6 +2275,7 @@ export default function App() {
             </motion.button>
           );
         })}
+        </div>
       </div>
 
       {/* Confirmation Overlay Modals */}
@@ -2276,15 +2288,16 @@ export default function App() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={MODAL_BACKDROP_TRANSITION}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-editorial-dark/60 backdrop-blur-xs select-none"
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-editorial-dark/60 backdrop-blur-xs select-none"
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              initial={{ opacity: 0, scale: 0.96, y: 24 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              exit={{ opacity: 0, scale: 0.96, y: 20 }}
               transition={MODAL_CARD_SPRING}
-              className="w-full max-w-sm bg-white border border-editorial-primary/15 rounded-3xl p-6 shadow-xl"
+              className="w-full max-w-sm bg-white border border-editorial-primary/15 rounded-t-3xl sm:rounded-3xl p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:pb-6 shadow-xl"
             >
+              <div className="w-10 h-1.5 rounded-full bg-stone-200 mx-auto mb-4 sm:hidden" />
               <div className="text-center">
                 <div className="w-12 h-12 rounded-full bg-red-50 text-red-600 flex items-center justify-center mx-auto mb-4">
                   <LogOut className="w-6 h-6" />
@@ -2326,15 +2339,16 @@ export default function App() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={MODAL_BACKDROP_TRANSITION}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-editorial-dark/60 backdrop-blur-xs select-none"
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-editorial-dark/60 backdrop-blur-xs select-none"
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              initial={{ opacity: 0, scale: 0.96, y: 24 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              exit={{ opacity: 0, scale: 0.96, y: 20 }}
               transition={MODAL_CARD_SPRING}
-              className="w-full max-w-md bg-white border border-editorial-primary/15 rounded-3xl p-6 shadow-xl"
+              className="w-full max-w-md bg-white border border-editorial-primary/15 rounded-t-3xl sm:rounded-3xl p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:pb-6 shadow-xl"
             >
+              <div className="w-10 h-1.5 rounded-full bg-stone-200 mx-auto mb-4 sm:hidden" />
               <div className="text-center">
                 <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-700 flex items-center justify-center mx-auto mb-4">
                   <AlertTriangle className="w-6 h-6" />
@@ -2405,6 +2419,7 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+      <OfflineIndicator />
     </MotionConfig>
   );
 }

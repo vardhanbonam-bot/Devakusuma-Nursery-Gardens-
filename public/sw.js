@@ -1,5 +1,5 @@
 // Devakusuma Farm OS - Progressive Web App Service Worker
-const CACHE_NAME = "devakusuma-cache-v5";
+const CACHE_NAME = "devakusuma-cache-v6";
 const ASSETS_TO_CACHE = [
   "/",
   "/index.html",

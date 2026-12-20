@@ -62,7 +62,7 @@ export default function LanguageSelectionView({
     <div
       id="language-selection-screen"
       onKeyDown={handleKeyDown}
-      className="min-h-screen bg-editorial-bg flex flex-col justify-center items-center p-4 sm:p-6 font-serif relative overflow-hidden"
+      className="min-h-dvh bg-editorial-bg flex flex-col justify-center items-center px-4 sm:p-6 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1.25rem+env(safe-area-inset-bottom))] font-serif relative overflow-hidden"
     >
       {/* Subtle botanical ambient motion backdrop */}
       <div className="fixed inset-0 botanical-dot-grid opacity-45 pointer-events-none" />

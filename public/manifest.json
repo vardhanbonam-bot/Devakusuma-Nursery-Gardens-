@@ -33,7 +33,10 @@
       "purpose": "maskable"
     }
   ],
+  "id": "/",
   "start_url": "/",
+  "scope": "/",
+  "description": "Mobile-ready nursery inventory, purchases, sales, and expense management.",
   "background_color": "#0C120E",
   "theme_color": "#0C120E",
   "display": "standalone",

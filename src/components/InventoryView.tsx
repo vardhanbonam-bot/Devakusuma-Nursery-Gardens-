@@ -1277,8 +1277,8 @@ export default function InventoryView({
         )}
 
         {/* Catalog Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+        <div className="overflow-x-auto touch-scroll">
+          <table className="w-full min-w-[760px] text-left border-collapse">
             <thead>
               <tr className="border-b border-editorial-primary/10 bg-editorial-bg text-[9px] uppercase tracking-[0.15em] font-sans font-bold text-editorial-primary/75">
                 {!isReadOnly && (
@@ -1541,8 +1541,8 @@ export default function InventoryView({
 
       {/* Controlled Stock Adjustment Modal */}
       {adjustingItem && (
-        <div className="fixed inset-0 bg-editorial-dark/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 overflow-y-auto">
-          <div className="bg-white w-full max-w-md rounded-2xl border border-editorial-primary/15 overflow-hidden shadow-2xl">
+        <div className="fixed inset-0 bg-editorial-dark/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 z-50">
+          <div className="bg-white w-full max-w-md max-h-[92dvh] overflow-y-auto touch-scroll rounded-t-3xl sm:rounded-2xl border border-editorial-primary/15 shadow-2xl pb-safe">
             <div className="bg-editorial-primary text-white px-6 py-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <SlidersHorizontal className="w-4 h-4 text-editorial-accent-light" />

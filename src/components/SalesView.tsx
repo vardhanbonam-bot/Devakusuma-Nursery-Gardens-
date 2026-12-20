@@ -1147,8 +1147,8 @@ export default function SalesView({
 
       {/* INVOICE MODAL POPUP */}
       {showInvoiceModal && latestSale && (
-        <div className="fixed inset-0 bg-editorial-dark/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 overflow-y-auto" id="invoice-modal">
-          <div className="bg-white w-full max-w-md rounded-2xl border border-editorial-primary/10 overflow-hidden shadow-2xl flex flex-col max-h-[90vh] animate-fadeIn">
+        <div className="fixed inset-0 bg-editorial-dark/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 z-50" id="invoice-modal">
+          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-2xl border border-editorial-primary/10 overflow-hidden shadow-2xl flex flex-col max-h-[92dvh] pb-safe animate-fadeIn">
             {/* Header toolbar */}
             <div className="bg-editorial-primary text-white px-6 py-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -1265,7 +1265,7 @@ export default function SalesView({
                     </div>
 
                     {/* Discount & Payment Edit */}
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       <div className="space-y-1">
                         <label className="text-[8px] font-sans font-bold uppercase text-editorial-primary/80">{t("discountShortLabel")}</label>
                         <input

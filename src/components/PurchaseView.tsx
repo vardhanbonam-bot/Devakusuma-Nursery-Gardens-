@@ -609,22 +609,22 @@ export default function PurchaseView({
                     )}
                   </div>
                 </div>
-                <div className="grid grid-cols-4 gap-1 text-[10px] font-mono text-editorial-primary bg-editorial-bg border border-editorial-primary/5 p-2 rounded-lg">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono text-editorial-primary bg-editorial-bg border border-editorial-primary/5 p-2.5 rounded-lg">
                   <div>
-                    <span className="block text-[8px] uppercase tracking-wider text-editorial-primary/60">{t("size")}</span>
-                    <span className="font-semibold text-editorial-dark text-[11px]">{pur.plantSize}</span>
+                    <span className="block text-[9px] uppercase tracking-wider text-editorial-primary/60">{t("size")}</span>
+                    <span className="font-semibold text-editorial-dark text-xs">{pur.plantSize}</span>
                   </div>
-                  <div className="text-center">
-                    <span className="block text-[8px] uppercase tracking-wider text-editorial-primary/60">{t("qty")}</span>
-                    <span className="font-semibold text-editorial-dark text-[11px]">{pur.quantityPurchased}</span>
+                  <div className="text-right sm:text-center">
+                    <span className="block text-[9px] uppercase tracking-wider text-editorial-primary/60">{t("qty")}</span>
+                    <span className="font-semibold text-editorial-dark text-xs tabular-nums">{pur.quantityPurchased}</span>
+                  </div>
+                  <div className="text-left sm:text-right">
+                    <span className="block text-[9px] uppercase tracking-wider text-editorial-primary/60">{t("unitCostShort")}</span>
+                    <span className="font-semibold text-editorial-dark text-xs tabular-nums">₹{pur.costPerUnit}</span>
                   </div>
                   <div className="text-right">
-                    <span className="block text-[8px] uppercase tracking-wider text-editorial-primary/60">{t("unitCostShort")}</span>
-                    <span className="font-semibold text-editorial-dark text-[11px]">₹{pur.costPerUnit}</span>
-                  </div>
-                  <div className="text-right">
-                    <span className="block text-[8px] uppercase tracking-wider text-editorial-primary/60">{t("totalCostShort")}</span>
-                    <span className="font-bold text-editorial-dark text-[11px]">₹{pur.totalPurchaseCost}</span>
+                    <span className="block text-[9px] uppercase tracking-wider text-editorial-primary/60">{t("totalCostShort")}</span>
+                    <span className="font-bold text-editorial-dark text-xs tabular-nums">₹{pur.totalPurchaseCost}</span>
                   </div>
                 </div>
                 {(() => {
@@ -660,8 +660,8 @@ export default function PurchaseView({
 
       {/* EDIT PURCHASE MODAL */}
       {editingPurchase && (
-        <div className="fixed inset-0 bg-editorial-dark/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 overflow-y-auto">
-          <div className="bg-white w-full max-w-md rounded-2xl border border-editorial-primary/10 overflow-hidden shadow-2xl">
+        <div className="fixed inset-0 bg-editorial-dark/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 z-50">
+          <div className="bg-white w-full max-w-md max-h-[92dvh] overflow-y-auto touch-scroll rounded-t-3xl sm:rounded-2xl border border-editorial-primary/10 shadow-2xl pb-safe">
             <div className="bg-editorial-primary text-white px-6 py-4 flex items-center justify-between">
               <span className="font-sans uppercase tracking-wider text-xs font-bold flex items-center gap-1.5">
                 <Edit2 className="w-4 h-4 text-editorial-accent-light" />
@@ -706,7 +706,7 @@ export default function PurchaseView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1">
                   <label className="text-[10px] font-sans font-bold uppercase tracking-wider text-editorial-primary/80">{t("plantName")}</label>
                   <input
@@ -855,8 +855,8 @@ export default function PurchaseView({
 
       {/* DELETE PURCHASE GUARD MODAL */}
       {deletingPurchase && (
-        <div className="fixed inset-0 bg-editorial-dark/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="bg-white w-full max-w-sm rounded-2xl border border-editorial-primary/10 p-6 space-y-5 shadow-2xl">
+        <div className="fixed inset-0 bg-editorial-dark/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 z-50">
+          <div className="bg-white w-full max-w-sm rounded-t-3xl sm:rounded-2xl border border-editorial-primary/10 p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:pb-6 space-y-5 shadow-2xl">
             <div className="text-center space-y-2">
               <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center mx-auto text-red-600">
                 <Trash2 className="w-6 h-6" />
